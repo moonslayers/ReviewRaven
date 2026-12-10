@@ -1,0 +1,159 @@
+<?php
+
+namespace App\Jobs;
+
+use App\Models\PullRequest;
+use App\Models\Repository;
+use Carbon\Carbon;
+use Illuminate\Contracts\Queue\ShouldBeUnique;
+use Illuminate\Contracts\Queue\ShouldQueue;
+use Illuminate\Foundation\Queue\Queueable;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Http;
+
+class PollRepositoryJob implements ShouldBeUnique, ShouldQueue
+{
+    use Queueable;
+
+    public int $tries = 3;
+
+    public int $timeout = 60;
+
+    public function __construct(public int $repositoryId) {}
+
+    public function uniqueId(): string
+    {
+        return (string) $this->repositoryId;
+    }
+
+    public function handle(): void
+    {
+        $repository = Repository::with('githubConnection')->find($this->repositoryId);
+        if (! $repository || ! $repository->is_active) {
+            return;
+        }
+        if ($repository->paused_until && $repository->paused_until->isFuture()) {
+            return;
+        }
+
+        $lock = Cache::lock('poll:repository:'.$repository->id, 120);
+        if (! $lock->get()) {
+            return;
+        }
+
+        try {
+            $connection = $repository->githubConnection;
+            $token = $connection?->token;
+            [$owner, $repo] = explode('/', $repository->full_name, 2);
+
+            $request = Http::withHeaders([
+                'Accept' => 'application/vnd.github+json',
+                'Authorization' => 'Bearer '.$token,
+                'X-GitHub-Api-Version' => '2022-11-28',
+            ])->timeout(20)->retry(2, 200, throw: false);
+
+            if ($repository->pulls_etag) {
+                $request = $request->withHeaders(['If-None-Match' => $repository->pulls_etag]);
+            }
+
+            $response = $request->get("https://api.github.com/repos/{$owner}/{$repo}/pulls", [
+                'state' => 'open',
+                'sort' => 'updated',
+            ]);
+
+            if ($response->status() === 304) {
+                $repository->update(['last_polled_at' => now(), 'last_error' => null]);
+
+                return;
+            }
+
+            if (in_array($response->status(), [403, 429], true)) {
+                $retryAfter = $response->header('Retry-After');
+                $reset = $response->header('X-RateLimit-Reset');
+                $pausedUntil = null;
+                if ($retryAfter) {
+                    $pausedUntil = now()->addSeconds((int) $retryAfter);
+                } elseif ($reset) {
+                    $pausedUntil = Carbon::createFromTimestamp((int) $reset);
+                } else {
+                    $pausedUntil = now()->addMinutes(10);
+                }
+                $repository->update([
+                    'paused_until' => $pausedUntil,
+                    'last_error' => 'Rate limited: HTTP '.$response->status(),
+                    'last_polled_at' => now(),
+                ]);
+
+                return;
+            }
+
+            if (! $response->successful()) {
+                $repository->update(['last_error' => 'HTTP '.$response->status(), 'last_polled_at' => now()]);
+
+                return;
+            }
+
+            $remaining = $response->header('X-RateLimit-Remaining');
+            if ($remaining !== null && (int) $remaining < 500) {
+                $reset = $response->header('X-RateLimit-Reset');
+                $pausedUntil = $reset ? Carbon::createFromTimestamp((int) $reset) : now()->addMinutes(10);
+                $repository->update(['paused_until' => $pausedUntil, 'last_error' => 'Rate limit low']);
+            }
+
+            $etag = $response->header('ETag');
+            $repository->update([
+                'pulls_etag' => $etag ?: $repository->pulls_etag,
+                'last_polled_at' => now(),
+                'last_error' => null,
+            ]);
+
+            $rows = [];
+            foreach ($response->json() as $pr) {
+                $rows[] = [
+                    'repository_id' => $repository->id,
+                    'number' => $pr['number'],
+                    'head_sha' => $pr['head']['sha'] ?? null,
+                    'state' => $pr['state'] ?? 'open',
+                    'is_draft' => (bool) ($pr['draft'] ?? false),
+                    'last_seen_at' => now(),
+                    'updated_at' => now(),
+                    'created_at' => now(),
+                ];
+            }
+
+            if ($rows !== []) {
+                PullRequest::upsert(
+                    $rows,
+                    ['repository_id', 'number'],
+                    ['head_sha', 'state', 'is_draft', 'last_seen_at', 'updated_at']
+                );
+            }
+
+            foreach ($response->json() as $pr) {
+                $number = $pr['number'];
+                $headSha = $pr['head']['sha'] ?? null;
+                $isDraft = (bool) ($pr['draft'] ?? false);
+
+                $pullRequest = PullRequest::where('repository_id', $repository->id)
+                    ->where('number', $number)
+                    ->first();
+
+                if (! $isDraft && $headSha && $pullRequest && $pullRequest->last_reviewed_sha !== $headSha) {
+                    if (class_exists(ReviewPullRequestJob::class)) {
+                        ReviewPullRequestJob::dispatch($pullRequest->id)->onQueue('reviews');
+                    }
+                }
+            }
+        } catch (\Throwable $e) {
+            $repository->update(['last_error' => $e->getMessage(), 'last_polled_at' => now()]);
+            throw $e;
+        } finally {
+            $lock->release();
+        }
+    }
+
+    public function failed(\Throwable $e): void
+    {
+        Repository::where('id', $this->repositoryId)->update(['last_error' => $e->getMessage()]);
+    }
+}

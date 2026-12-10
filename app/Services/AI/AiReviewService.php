@@ -1,0 +1,178 @@
+<?php
+
+namespace App\Services\AI;
+
+use App\Models\AgentSetting;
+use App\Models\AiProvider;
+use App\Models\PullRequest;
+use App\Services\GitHub\GitHubFileService;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Http;
+
+class AiReviewService
+{
+    public function providersFor(PullRequest $pullRequest): Collection
+    {
+        $repository = $pullRequest->repository;
+        $override = $repository->aiProvider;
+
+        $active = AiProvider::query()
+            ->where('is_active', true)
+            ->when($repository->githubConnection?->user_id, fn ($q, $userId) => $q->where('user_id', $userId))
+            ->orderBy('priority')
+            ->get();
+
+        if ($override && $override->is_active) {
+            return collect([$override])->merge($active->reject(fn (AiProvider $p) => $p->id === $override->id));
+        }
+
+        return $active;
+    }
+
+    public function review(PullRequest $pullRequest, AgentSetting $settings, AiProvider $provider, GitHubFileService $github): array
+    {
+        $repository = $pullRequest->repository;
+        [$owner, $repo] = explode('/', $repository->full_name, 2);
+        $diff = $github->getPullRequestDiff($owner, $repo, $pullRequest->number);
+
+        $system = "You are a senior code reviewer. Analyze the pull request diff and return ONLY valid JSON with keys: summary (string), findings (array of {path,line,severity,body,suggestion}). severity must be one of info,warning,error. Use ReadFile tool only if diff is insufficient, maximum 10 files. Language: {$settings->language}. Minimum severity: {$settings->min_severity}. Instructions: {$settings->instructions}";
+
+        $messages = [
+            ['role' => 'system', 'content' => $system],
+            ['role' => 'user', 'content' => "PR #{$pullRequest->number}\n\nDIFF:\n{$diff}"],
+        ];
+
+        $toolReads = 0;
+        $maxReads = (int) config('reviewraven.max_tool_reads', 10);
+
+        for ($i = 0; $i < 8; $i++) {
+            $response = $this->chat($provider, $messages, [
+                'read_file' => [
+                    'name' => 'read_file',
+                    'description' => 'Read a file from the PR head branch',
+                    'parameters' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'path' => ['type' => 'string'],
+                            'offset' => ['type' => 'integer'],
+                            'limit' => ['type' => 'integer'],
+                        ],
+                        'required' => ['path'],
+                    ],
+                ],
+            ]);
+
+            if ($provider->type === 'anthropic_compatible') {
+                $content = $response['content'] ?? [];
+                $toolUses = array_values(array_filter($content, fn ($b) => ($b['type'] ?? '') === 'tool_use'));
+                if ($toolUses === []) {
+                    $text = collect($content)->firstWhere('type', 'text')['text'] ?? '';
+
+                    return $this->parseResult($text, $response);
+                }
+                $messages[] = ['role' => 'assistant', 'content' => $content];
+                $toolResults = [];
+                foreach ($toolUses as $toolUse) {
+                    if ($toolReads >= $maxReads) {
+                        $toolResults[] = ['type' => 'tool_result', 'tool_use_id' => $toolUse['id'], 'content' => 'Tool read limit reached'];
+
+                        continue;
+                    }
+                    $toolReads++;
+                    $result = $github->readFileFromBranch($owner, $repo, $toolUse['input']['path'] ?? '', $pullRequest->head_sha, (int) ($toolUse['input']['offset'] ?? 1), (int) ($toolUse['input']['limit'] ?? 2000));
+                    $toolResults[] = ['type' => 'tool_result', 'tool_use_id' => $toolUse['id'], 'content' => $result];
+                }
+                $messages[] = ['role' => 'user', 'content' => $toolResults];
+            } else {
+                $choice = $response['choices'][0]['message'] ?? [];
+                $toolCalls = $choice['tool_calls'] ?? [];
+                if ($toolCalls === []) {
+                    return $this->parseResult($choice['content'] ?? '', $response);
+                }
+                $messages[] = $choice;
+                $toolMessages = [];
+                foreach ($toolCalls as $call) {
+                    if ($toolReads >= $maxReads) {
+                        $toolMessages[] = ['role' => 'tool', 'tool_call_id' => $call['id'], 'content' => 'Tool read limit reached'];
+
+                        continue;
+                    }
+                    $toolReads++;
+                    $args = json_decode($call['function']['arguments'] ?? '{}', true) ?: [];
+                    $result = $github->readFileFromBranch($owner, $repo, $args['path'] ?? '', $pullRequest->head_sha, (int) ($args['offset'] ?? 1), (int) ($args['limit'] ?? 2000));
+                    $toolMessages[] = ['role' => 'tool', 'tool_call_id' => $call['id'], 'content' => $result];
+                }
+                array_push($messages, ...$toolMessages);
+            }
+        }
+
+        throw new \RuntimeException('LLM did not return final JSON');
+    }
+
+    private function chat(AiProvider $provider, array $messages, array $tools): array
+    {
+        $base = rtrim($provider->base_url, '/');
+        $headers = array_merge(['Content-Type' => 'application/json'], $provider->extra_headers ?? []);
+
+        if ($provider->type === 'anthropic_compatible') {
+            $anthropicTools = [];
+            foreach ($tools as $tool) {
+                $anthropicTools[] = [
+                    'name' => $tool['name'],
+                    'description' => $tool['description'],
+                    'input_schema' => $tool['parameters'],
+                ];
+            }
+            $response = Http::withToken($provider->api_key)
+                ->timeout(60)->retry(2, 200)
+                ->withHeaders(array_merge($headers, ['anthropic-version' => '2023-06-01']))
+                ->post("{$base}/messages", [
+                    'model' => $provider->model,
+                    'max_tokens' => 4096,
+                    'system' => collect($messages)->firstWhere('role', 'system')['content'] ?? '',
+                    'messages' => array_values(array_filter($messages, fn ($m) => $m['role'] !== 'system')),
+                    'tools' => $anthropicTools,
+                ]);
+            $response->throw();
+
+            return $response->json();
+        }
+
+        $openaiTools = [];
+        foreach ($tools as $tool) {
+            $openaiTools[] = ['type' => 'function', 'function' => $tool];
+        }
+
+        $response = Http::withToken($provider->api_key)
+            ->timeout(60)->retry(2, 200)
+            ->withHeaders($headers)
+            ->post("{$base}/chat/completions", [
+                'model' => $provider->model,
+                'messages' => $messages,
+                'tools' => $openaiTools,
+                'tool_choice' => 'auto',
+            ]);
+        $response->throw();
+
+        return $response->json();
+    }
+
+    private function parseResult(string $text, array $response): array
+    {
+        if (preg_match('/\{.*\}/s', $text, $m)) {
+            $text = $m[0];
+        }
+        $data = json_decode($text, true);
+        if (! is_array($data)) {
+            throw new \RuntimeException('Invalid LLM JSON response');
+        }
+
+        return [
+            'summary' => (string) ($data['summary'] ?? ''),
+            'findings' => array_values($data['findings'] ?? []),
+            'tokens_in' => (int) ($response['usage']['prompt_tokens'] ?? $response['usage']['input_tokens'] ?? 0),
+            'tokens_out' => (int) ($response['usage']['completion_tokens'] ?? $response['usage']['output_tokens'] ?? 0),
+            'model' => $response['model'] ?? null,
+        ];
+    }
+}
