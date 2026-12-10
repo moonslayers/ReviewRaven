@@ -7,9 +7,19 @@ use Flux\Flux;
 use Illuminate\Support\Facades\Auth;
 use Livewire\Attributes\Title;
 use Livewire\Component;
+use Livewire\WithPagination;
 
 new #[Title('Repositories')] class extends Component {
+    use WithPagination;
+
     public ?int $connectionId = null;
+
+    public string $search = '';
+
+    public function updatedSearch(): void
+    {
+        $this->resetPage();
+    }
 
     public function import(GithubConnectionService $service): void
     {
@@ -47,7 +57,11 @@ new #[Title('Repositories')] class extends Component {
 
     public function repositories()
     {
-        return Repository::with(['githubConnection', 'aiProvider'])->whereHas('githubConnection', fn ($q) => $q->where('user_id', Auth::id()))->latest()->get();
+        return Repository::with(['githubConnection', 'aiProvider'])
+            ->whereHas('githubConnection', fn ($q) => $q->where('user_id', Auth::id()))
+            ->when($this->search !== '', fn ($q) => $q->where('full_name', 'like', '%'.$this->search.'%'))
+            ->latest()
+            ->paginate(50);
     }
 
     public function connections()
@@ -74,8 +88,11 @@ new #[Title('Repositories')] class extends Component {
         <flux:button wire:click="import" variant="primary">{{ __('Import repos') }}</flux:button>
     </div>
 
+    <flux:input wire:model.live.debounce.300ms="search" icon="magnifying-glass" :placeholder="__('Search repositories...')" />
+
     <div class="space-y-3">
-        @foreach ($this->repositories() as $r)
+        @php($repositories = $this->repositories())
+        @foreach ($repositories as $r)
             <div class="rounded-lg border p-4 dark:border-zinc-700">
                 <div class="flex items-center justify-between">
                     <div class="font-medium">{{ $r->full_name }}</div>
@@ -98,4 +115,6 @@ new #[Title('Repositories')] class extends Component {
             </div>
         @endforeach
     </div>
+
+    {{ $repositories->links() }}
 </section>
