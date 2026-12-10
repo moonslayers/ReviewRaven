@@ -1,13 +1,15 @@
 <?php
 
 use App\Models\AgentSetting;
+use App\Services\AI\ReviewRavenPrompt;
 use Flux\Flux;
 use Illuminate\Support\Facades\Auth;
 use Livewire\Attributes\Title;
 use Livewire\Component;
 
 new #[Title('Agent Settings')] class extends Component {
-    public string $instructions = '';
+    public string $outputStyle = '';
+    public string $extraInstructions = '';
     public string $min_severity = 'info';
     public int $max_inline_comments = 10;
     public string $ignored_paths = '';
@@ -16,8 +18,9 @@ new #[Title('Agent Settings')] class extends Component {
 
     public function mount(): void
     {
-        $s = AgentSetting::firstOrCreate(['user_id' => Auth::id()]);
-        $this->instructions = $s->instructions ?? '';
+        $s = AgentSetting::firstOrCreate(['user_id' => Auth::id()], ReviewRavenPrompt::agentDefaults());
+        $this->outputStyle = ReviewRavenPrompt::PROMPT;
+        $this->extraInstructions = $s->extra_instructions ?? '';
         $this->min_severity = $s->min_severity ?? 'info';
         $this->max_inline_comments = $s->max_inline_comments ?? 10;
         $this->ignored_paths = is_array($s->ignored_paths) ? implode("\n", $s->ignored_paths) : '';
@@ -28,7 +31,7 @@ new #[Title('Agent Settings')] class extends Component {
     public function save(): void
     {
         $validated = $this->validate([
-            'instructions' => 'nullable|string',
+            'extraInstructions' => 'nullable|string',
             'min_severity' => 'required|in:info,warning,error',
             'max_inline_comments' => 'required|integer|min:0|max:100',
             'ignored_paths' => 'nullable|string',
@@ -41,7 +44,7 @@ new #[Title('Agent Settings')] class extends Component {
         AgentSetting::updateOrCreate(
             ['user_id' => Auth::id()],
             [
-                'instructions' => $validated['instructions'],
+                'extra_instructions' => $validated['extraInstructions'] ?: null,
                 'min_severity' => $validated['min_severity'],
                 'max_inline_comments' => $validated['max_inline_comments'],
                 'ignored_paths' => $paths,
@@ -57,7 +60,8 @@ new #[Title('Agent Settings')] class extends Component {
 <section class="w-full space-y-6">
     <flux:heading level="2">{{ __('Agent Settings') }}</flux:heading>
     <form wire:submit="save" class="space-y-4">
-        <flux:textarea wire:model="instructions" :label="__('Instructions')" />
+        <flux:textarea :value="$outputStyle" :label="__('Output style (Review Raven, fixed)')" readonly rows="6" />
+        <flux:textarea wire:model="extraInstructions" :label="__('Extra instructions (optional)')" :description="__('Added on top of the Review Raven style, e.g. skip docs/ or apply repository rules. It never changes the output format.')" rows="4" />
         <flux:select wire:model="min_severity" :label="__('Min Severity')">
             <option value="info">info</option>
             <option value="warning">warning</option>
