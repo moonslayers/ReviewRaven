@@ -310,8 +310,10 @@ it('marks fixed findings resolved without GraphQL', function () {
     $body = sentReviewBody('PUT', '/reviews/555');
     expect($fixed->fresh()->status)->toBe('resolved')
         ->and(ReviewComment::where('path', 'src/foo.php')->where('line', 3)->count())->toBe(1)
-        ->and($body)->toContain('✅ Resueltos: `src/foo.php:3`')
-        ->toContain('Sin hallazgos pendientes.');
+        ->and($body)->toContain('Versión v2')
+        ->toContain('✅ Resueltos: `src/foo.php:3`')
+        ->not->toContain('```prompt')
+        ->not->toContain('Sin hallazgos pendientes.');
 });
 
 it('includes suggestion and file context in the single global prompt', function () {

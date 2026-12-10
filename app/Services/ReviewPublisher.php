@@ -409,9 +409,11 @@ class ReviewPublisher
             $lines[] = '';
         }
 
-        $lines[] = '---';
-        $lines[] = '';
-        $lines[] = $this->renderGlobalPrompt($findings);
+        if ($findings !== []) {
+            $lines[] = '---';
+            $lines[] = '';
+            $lines[] = $this->renderGlobalPrompt($findings);
+        }
 
         return rtrim(implode("\n", $lines));
     }
@@ -684,10 +686,10 @@ class ReviewPublisher
             }
         }
 
-        array_push($lines, ...($items === [] ? ['Sin hallazgos pendientes.'] : $items));
+        array_push($lines, ...$items);
 
         $lines[] = '';
-        $lines[] = 'Archivos implicados: '.($files === [] ? 'ninguno' : implode(', ', array_keys($files)));
+        $lines[] = 'Archivos implicados: '.implode(', ', array_keys($files));
         $lines[] = 'Al terminar, verifica cada corrección y resume los cambios.';
         $lines[] = '```';
 
