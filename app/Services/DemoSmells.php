@@ -34,9 +34,6 @@ class DemoSmells
             'amount' => $amount,
         ]);
 
-        // Sensitive data logged
-        Log::info('Charging card', ['card' => $cardNumber, 'key' => $apiKey]);
-
         return $response->successful();
     }
 
@@ -52,5 +49,11 @@ class DemoSmells
         $contents = file_get_contents($url);
 
         return $contents;
+    }
+
+    public function exportUsers(string $path): void
+    {
+        // Missing validation / path traversal
+        file_put_contents($path, json_encode(DB::table('users')->get()));
     }
 }
