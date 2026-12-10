@@ -57,7 +57,7 @@ class GitHubFileService
         $limit = min($limit, (int) config('reviewraven.max_diff_lines', 2000));
 
         $meta = Http::withToken($this->token)
-            ->timeout(30)->retry(2, 200)
+            ->timeout(30)->retry(2, 200, throw: false)
             ->withHeaders(['Accept' => 'application/vnd.github+json'])
             ->get("https://api.github.com/repos/{$owner}/{$repo}/contents/{$path}", ['ref' => $ref]);
 
@@ -72,7 +72,7 @@ class GitHubFileService
             $sha = $data['sha'] ?? null;
             if ($sha) {
                 $blob = Http::withToken($this->token)
-                    ->timeout(30)->retry(2, 200)
+                    ->timeout(30)->retry(2, 200, throw: false)
                     ->withHeaders(['Accept' => 'application/vnd.github+json'])
                     ->get("https://api.github.com/repos/{$owner}/{$repo}/git/blobs/{$sha}");
                 if ($blob->successful()) {
