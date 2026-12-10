@@ -24,7 +24,7 @@ class ReviewPullRequestJob implements ShouldBeUnique, ShouldQueue
 {
     use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
 
-    public int $timeout = 300;
+    public int $timeout = 600;
 
     public int $tries = 1;
 

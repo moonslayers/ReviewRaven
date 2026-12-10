@@ -44,7 +44,7 @@ class AiReviewService
 
         $toolReads = 0;
         $maxReads = (int) config('reviewraven.max_tool_reads', 10);
-        $deadline = now()->addSeconds((int) config('reviewraven.ai_deadline_seconds', 240));
+        $deadline = now()->addSeconds((int) config('reviewraven.ai_deadline_seconds', 540));
 
         for ($i = 0; $i < 8; $i++) {
             $response = $this->chat($provider, $messages, [
@@ -174,7 +174,7 @@ class AiReviewService
             throw new \RuntimeException('AI review deadline exceeded');
         }
 
-        return max(1, min(120, $remaining));
+        return max(1, min((int) config('reviewraven.ai_call_timeout', 300), $remaining));
     }
 
     private function parseResult(string $text, array $response): array
