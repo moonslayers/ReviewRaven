@@ -10,6 +10,7 @@ use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use InvalidArgumentException;
+use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 class DemoSmellsV3
 {
@@ -37,18 +38,21 @@ class DemoSmellsV3
 
         $escapedTerm = str_replace(['!', '%', '_'], ['!!', '!%', '!_'], $term);
 
-        return DB::table('customers')
+        $query = DB::table('customers')
             ->select(self::CUSTOMER_COLUMNS)
             ->whereRaw("name LIKE ? ESCAPE '!'", [$escapedTerm.'%'])
-            ->orderBy($sort)
-            ->limit(self::MAX_SEARCH_RESULTS)
-            ->get()
-            ->all();
+            ->orderBy($sort);
+
+        if ($sort !== 'id') {
+            $query->orderBy('id');
+        }
+
+        return $query->limit(self::MAX_SEARCH_RESULTS)->get()->all();
     }
 
     public function notifyAll(): void
     {
-        Cache::lock('demo:notify-all', 30)->block(10, function (): void {
+        Cache::lock('demo:notify-all', 120)->block(10, function (): void {
             DB::transaction(function (): void {
                 $sentAt = now();
 
@@ -69,32 +73,51 @@ class DemoSmellsV3
     public function runReport(string $file): string
     {
         $basePath = realpath(storage_path('reports'));
-        $path = realpath($file);
 
-        if ($basePath === false || $path === false || ! is_file($path) || ! str_starts_with($path, $basePath.DIRECTORY_SEPARATOR)) {
+        if ($basePath === false) {
+            throw new InvalidArgumentException('Reports directory is not available.');
+        }
+
+        $candidate = str_starts_with($file, DIRECTORY_SEPARATOR)
+            ? $file
+            : $basePath.DIRECTORY_SEPARATOR.$file;
+
+        $path = realpath($candidate);
+
+        if ($path === false || ! is_file($path) || ! str_starts_with($path, $basePath.DIRECTORY_SEPARATOR)) {
             throw new InvalidArgumentException('Invalid report path.');
         }
 
-        $handle = fopen($path, 'rb');
+        try {
+            $handle = fopen($path, 'rb');
+        } catch (\Throwable) {
+            $handle = false;
+        }
 
         if ($handle === false) {
             throw new InvalidArgumentException('Unable to open the report.');
         }
 
         try {
-            $stat = fstat($handle);
+            $contents = '';
+            $remaining = self::MAX_REPORT_BYTES + 1;
 
-            if ($stat === false || $stat['size'] > self::MAX_REPORT_BYTES) {
-                throw new InvalidArgumentException('Report exceeds the maximum allowed size.');
+            while ($remaining > 0 && ! feof($handle)) {
+                $chunk = fread($handle, min($remaining, 8192));
+
+                if ($chunk === false) {
+                    throw new InvalidArgumentException('Unable to read the report.');
+                }
+
+                $contents .= $chunk;
+                $remaining -= strlen($chunk);
             }
-
-            $contents = stream_get_contents($handle);
         } finally {
             fclose($handle);
         }
 
-        if ($contents === false) {
-            throw new InvalidArgumentException('Unable to read the report.');
+        if (strlen($contents) > self::MAX_REPORT_BYTES) {
+            throw new InvalidArgumentException('Report exceeds the maximum allowed size.');
         }
 
         return $contents;
@@ -115,19 +138,34 @@ class DemoSmellsV3
         $attributes = array_intersect_key($validated, array_flip(self::ALLOWED_PROFILE_FIELDS));
 
         if ($attributes === []) {
-            throw new InvalidArgumentException('No valid profile fields were provided.');
-        }
-
-        if (! DB::table('customers')->where('id', $id)->exists()) {
-            throw new InvalidArgumentException('Customer not found.');
+            throw ValidationException::withMessages(['profile' => 'No valid profile fields were provided.']);
         }
 
         $attributes['updated_at'] = now();
 
         try {
-            DB::table('customers')->where('id', $id)->update($attributes);
-        } catch (QueryException) {
-            throw ValidationException::withMessages(['email' => 'The email has already been taken.']);
+            DB::transaction(function () use ($id, $attributes): void {
+                $customer = DB::table('customers')->where('id', $id)->lockForUpdate()->first();
+
+                if ($customer === null) {
+                    throw new NotFoundHttpException('Customer not found.');
+                }
+
+                DB::table('customers')->where('id', $id)->update($attributes);
+            });
+        } catch (QueryException $exception) {
+            if ($this->isUniqueEmailViolation($exception)) {
+                throw ValidationException::withMessages(['email' => 'The email has already been taken.']);
+            }
+
+            throw $exception;
         }
+    }
+
+    private function isUniqueEmailViolation(QueryException $exception): bool
+    {
+        $message = strtolower($exception->getMessage());
+
+        return str_contains($message, 'unique') && str_contains($message, 'email');
     }
 }
