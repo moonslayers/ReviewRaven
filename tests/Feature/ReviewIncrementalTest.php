@@ -409,6 +409,7 @@ it('renders the model guide through the review job as a markdown table', functio
 
     Http::preventStrayRequests();
     Http::fake([
+        'https://api.github.com/repos/acme/widgets/compare/*' => Http::response('', 404),
         'https://api.github.com/repos/acme/widgets/pulls/7' => Http::response("diff --git a/src/Foo.php b/src/Foo.php\n+return 1;\n", 200),
         'https://api.openai.com/v1/chat/completions' => Http::response([
             'model' => 'gpt-4o-mini',

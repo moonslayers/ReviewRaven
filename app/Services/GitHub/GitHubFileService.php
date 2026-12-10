@@ -41,6 +41,26 @@ class GitHubFileService
         return (string) $response->body();
     }
 
+    /**
+     * Diff between two refs through the compare API. Returns null when GitHub
+     * cannot resolve the range (404), so callers can fall back to the full PR diff.
+     */
+    public function getCompareDiff(string $owner, string $repo, string $base, string $head): ?string
+    {
+        $response = Http::withToken($this->token)
+            ->timeout(30)->retry(2, 200, throw: false)
+            ->withHeaders(['Accept' => 'application/vnd.github.v3.diff'])
+            ->get("https://api.github.com/repos/{$owner}/{$repo}/compare/{$base}...{$head}");
+
+        if ($response->status() === 404) {
+            return null;
+        }
+
+        $response->throw();
+
+        return (string) $response->body();
+    }
+
     public function getFilePatch(string $owner, string $repo, int $number, string $path): ?string
     {
         foreach ($this->listChangedFiles($owner, $repo, $number) as $file) {

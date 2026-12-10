@@ -6,7 +6,7 @@ use App\Models\AgentSetting;
 
 final class ReviewRavenPrompt
 {
-    public const VERSION = 2;
+    public const VERSION = 3;
 
     public const MAX_FINDINGS = 20;
 
@@ -38,9 +38,16 @@ Be honest with severity. Do not inflate a style preference into an error. Do not
 - Do not report style trivia unless it is a clear defect or contradicts a convention used in the same file.
 - Maximum 20 findings. Prefer the most actionable ones and drop weak duplicates.
 
+## Review context
+The user message carries three blocks: FULL DIFF (base..head), INCREMENTAL DIFF (since the last reviewed commit) and PREVIOUS FINDINGS.
+- Validate every previous finding against the FULL DIFF.
+- If a previous finding still applies, re-emit it exactly once, reusing its previous title verbatim, and update path/line to its current location. A moved or reindented line is the same finding, never a new one.
+- If it no longer applies, do not emit it.
+- Never open a second entry for a cause already listed in PREVIOUS FINDINGS, and never reopen a resolved one.
+
 ## Anti-loop
 - Report only issues introduced or exposed by this PR.
-- Deduplicate by root cause, not by line. One entry per problem.
+- Deduplicate by root cause, not by line. A cause is the pair (type, title). One entry per problem.
 - Do not repeat a finding that is already open; the single body is updated in place.
 - Do not re-report resolved findings.
 - If a previous finding was wrong, drop it silently.

@@ -8,7 +8,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
-#[Fillable(['pull_request_id', 'ai_provider_id', 'model', 'status', 'head_sha', 'tokens_in', 'tokens_out', 'cost_estimate', 'github_review_id', 'error', 'started_at', 'finished_at'])]
+#[Fillable(['pull_request_id', 'ai_provider_id', 'model', 'status', 'head_sha', 'tokens_in', 'tokens_out', 'cost_estimate', 'github_review_id', 'error', 'summary', 'started_at', 'finished_at'])]
 class ReviewRun extends Model
 {
     /** @use HasFactory<ReviewRunFactory> */

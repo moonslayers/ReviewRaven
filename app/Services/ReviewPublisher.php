@@ -49,7 +49,7 @@ class ReviewPublisher
         [$owner, $repo] = explode('/', $pullRequest->repository->full_name, 2);
 
         $this->published = false;
-        $findings = $this->normalizeFindings($findings);
+        $findings = $this->prepareFindings($findings);
         $version = $this->reserveVersion($pullRequest, false);
 
         [$body, $findings] = $this->fitBody(
@@ -94,7 +94,7 @@ class ReviewPublisher
         [$owner, $repo] = explode('/', $pullRequest->repository->full_name, 2);
 
         $this->published = false;
-        $findings = $this->dedupeByKey($this->normalizeFindings($findings));
+        $findings = $this->prepareFindings($findings);
         $version = $this->reserveVersion($pullRequest, true);
 
         $diff = [];
@@ -145,35 +145,27 @@ class ReviewPublisher
     }
 
     /**
-     * @param  array<int, array<string, mixed>>  $findings
-     * @return array<int, array<string, mixed>>
-     */
-    private function normalizeFindings(array $findings): array
-    {
-        return array_slice($this->sortFindings($findings), 0, ReviewRavenPrompt::MAX_FINDINGS);
-    }
-
-    /**
-     * Keep one finding per path:line so a single active comment is never
-     * matched twice and the differential update stays stable.
+     * Sort, deduplicate by root cause and path:line, then cap the list.
      *
      * @param  array<int, array<string, mixed>>  $findings
      * @return array<int, array<string, mixed>>
      */
-    private function dedupeByKey(array $findings): array
+    private function prepareFindings(array $findings): array
     {
         $seen = [];
         $unique = [];
-        foreach ($findings as $finding) {
-            $key = $this->findingKey($finding);
-            if (isset($seen[$key])) {
+        foreach ($this->sortFindings($findings) as $finding) {
+            $cause = 'cause:'.$this->findingCause($finding);
+            $key = 'key:'.$this->findingKey($finding);
+            if (isset($seen[$cause]) || isset($seen[$key])) {
                 continue;
             }
+            $seen[$cause] = true;
             $seen[$key] = true;
             $unique[] = $finding;
         }
 
-        return $unique;
+        return array_slice($unique, 0, ReviewRavenPrompt::MAX_FINDINGS);
     }
 
     /**
@@ -226,29 +218,58 @@ class ReviewPublisher
     }
 
     /**
+     * Match findings against the active comments by root cause first, then by
+     * path:line and finally by body hash. Comments already resolved are never
+     * reopened: a finding with the same cause is suppressed instead.
+     *
      * @param  array<int, array<string, mixed>>  $findings
-     * @return array{matched: array<int, array{0: ReviewComment, 1: array<string, mixed>}>, new: array<int, array<string, mixed>>, resolved: Collection<int, ReviewComment>}
+     * @return array{matched: array<int, array{0: ReviewComment, 1: array<string, mixed>}>, new: array<int, array<string, mixed>>, resolved: Collection<int, ReviewComment>, suppressed: array<int, array<string, mixed>>}
      */
     private function diffAgainstActive(PullRequest $pullRequest, array $findings): array
     {
-        $remaining = [];
-        foreach (ReviewComment::query()
+        $active = ReviewComment::query()
             ->where('pull_request_id', $pullRequest->id)
             ->where('status', 'active')
             ->orderBy('id')
-            ->get() as $comment) {
-            $remaining[$this->commentKey($comment)][] = $comment;
+            ->get();
+
+        $byCause = [];
+        $byKey = [];
+        $byBody = [];
+        foreach ($active as $comment) {
+            if (filled($comment->cause_hash)) {
+                $byCause[(string) $comment->cause_hash][] = $comment;
+            }
+            $byKey[$this->commentKey($comment)][] = $comment;
+            $byBody[(string) $comment->body_hash][] = $comment;
         }
 
+        $resolvedCauses = ReviewComment::query()
+            ->where('pull_request_id', $pullRequest->id)
+            ->where('status', 'resolved')
+            ->whereNotNull('cause_hash')
+            ->pluck('cause_hash')
+            ->flip();
+
+        $claimed = [];
         $matched = [];
         $new = [];
+        $suppressed = [];
+
         foreach ($findings as $finding) {
-            $key = $this->findingKey($finding);
-            if (! empty($remaining[$key])) {
-                $matched[] = [array_shift($remaining[$key]), $finding];
-                if ($remaining[$key] === []) {
-                    unset($remaining[$key]);
-                }
+            $cause = $this->findingCause($finding);
+            $comment = $this->takeIndexed($byCause, $cause, $claimed)
+                ?? $this->takeIndexed($byKey, $this->findingKey($finding), $claimed)
+                ?? $this->takeIndexed($byBody, $this->hashBody($this->findingDetail($finding)), $claimed);
+
+            if ($comment instanceof ReviewComment) {
+                $matched[] = [$comment, $finding];
+
+                continue;
+            }
+
+            if ($resolvedCauses->has($cause)) {
+                $suppressed[] = $finding;
 
                 continue;
             }
@@ -256,9 +277,33 @@ class ReviewPublisher
             $new[] = $finding;
         }
 
-        $resolved = collect($remaining)->flatten(1)->values();
+        $resolved = $active->reject(fn (ReviewComment $comment): bool => isset($claimed[$comment->id]))->values();
 
-        return ['matched' => $matched, 'new' => $new, 'resolved' => $resolved];
+        return ['matched' => $matched, 'new' => $new, 'resolved' => $resolved, 'suppressed' => $suppressed];
+    }
+
+    /**
+     * @param  array<string, array<int, ReviewComment>>  $index
+     * @param  array<int, bool>  $claimed
+     */
+    private function takeIndexed(array &$index, ?string $key, array &$claimed): ?ReviewComment
+    {
+        if ($key === null || $key === '' || empty($index[$key])) {
+            return null;
+        }
+
+        $comment = array_shift($index[$key]);
+        if ($comment === null) {
+            return null;
+        }
+
+        if (isset($claimed[$comment->id])) {
+            return $this->takeIndexed($index, $key, $claimed);
+        }
+
+        $claimed[$comment->id] = true;
+
+        return $comment;
     }
 
     /**
@@ -269,7 +314,11 @@ class ReviewPublisher
         foreach ($diff['matched'] as [$comment, $finding]) {
             $comment->update([
                 'review_run_id' => $run?->id,
+                'path' => (string) ($finding['path'] ?? $comment->path),
+                'line' => (int) ($finding['line'] ?? $comment->line),
                 'body_hash' => $this->hashBody($this->findingDetail($finding)),
+                'cause_hash' => $this->findingCause($finding),
+                'title' => $this->findingTitle($finding),
                 'commit_sha' => (string) $pullRequest->head_sha,
             ]);
         }
@@ -295,6 +344,8 @@ class ReviewPublisher
             'path' => (string) ($finding['path'] ?? ''),
             'line' => (int) ($finding['line'] ?? 0),
             'body_hash' => $this->hashBody($this->findingDetail($finding)),
+            'cause_hash' => $this->findingCause($finding),
+            'title' => $this->findingTitle($finding),
             'commit_sha' => (string) $pullRequest->head_sha,
             'status' => 'active',
         ]);
@@ -726,6 +777,22 @@ class ReviewPublisher
         }
 
         return Str::limit($title, 80);
+    }
+
+    /**
+     * Stable identity of a finding: type plus normalized title, never the
+     * path or line, so a moved or reindented finding keeps its cause.
+     *
+     * @param  array<string, mixed>  $finding
+     */
+    private function findingCause(array $finding): string
+    {
+        $type = $this->typeLabel($finding);
+        $title = mb_strtolower($this->findingTitle($finding));
+        $title = (string) preg_replace('/[\p{P}\p{S}]+/u', ' ', $title);
+        $title = trim((string) preg_replace('/\s+/u', ' ', $title));
+
+        return hash('sha256', $type.'|'.$title);
     }
 
     /**

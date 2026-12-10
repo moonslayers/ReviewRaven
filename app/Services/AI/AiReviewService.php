@@ -5,6 +5,7 @@ namespace App\Services\AI;
 use App\Models\AgentSetting;
 use App\Models\AiProvider;
 use App\Models\PullRequest;
+use App\Models\ReviewComment;
 use App\Services\GitHub\GitHubFileService;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Http;
@@ -29,17 +30,63 @@ class AiReviewService
         return $active;
     }
 
+    /**
+     * Build the review context: the full PR diff, the diff since the last
+     * reviewed commit and the findings already reported on this pull request.
+     */
+    public function buildContext(PullRequest $pullRequest, GitHubFileService $github): ReviewContext
+    {
+        $repository = $pullRequest->repository;
+        [$owner, $repo] = explode('/', $repository->full_name, 2);
+        $head = (string) $pullRequest->head_sha;
+        $baseRef = (string) ($repository->default_branch ?: 'main');
+
+        $full = $github->getCompareDiff($owner, $repo, $baseRef, $head);
+        if ($full === null || trim($full) === '') {
+            $full = $github->getPullRequestDiff($owner, $repo, $pullRequest->number);
+        }
+        $full = $this->limitContext($full, (int) config('reviewraven.context_max_full_diff_chars', 150000));
+
+        $incremental = '';
+        $hasIncremental = false;
+        $lastReviewed = (string) ($pullRequest->last_reviewed_sha ?? '');
+        if ($lastReviewed !== '' && $lastReviewed !== $head) {
+            $compare = $github->getCompareDiff($owner, $repo, $lastReviewed, $head);
+            if ($compare !== null) {
+                $incremental = $this->limitContext($compare, (int) config('reviewraven.context_max_incremental_diff_chars', 60000));
+                $hasIncremental = true;
+            }
+        }
+
+        $previous = ReviewComment::query()
+            ->where('pull_request_id', $pullRequest->id)
+            ->where('status', 'active')
+            ->orderBy('id')
+            ->limit((int) config('reviewraven.context_max_previous_findings', 50))
+            ->get(['cause_hash', 'title', 'path', 'line', 'status'])
+            ->map(fn (ReviewComment $comment): array => [
+                'cause_hash' => $comment->cause_hash,
+                'title' => $comment->title,
+                'path' => (string) $comment->path,
+                'line' => (int) $comment->line,
+                'status' => (string) $comment->status,
+            ])
+            ->all();
+
+        return new ReviewContext($full, $incremental, $previous, $baseRef, $head, $hasIncremental);
+    }
+
     public function review(PullRequest $pullRequest, AgentSetting $settings, AiProvider $provider, GitHubFileService $github): array
     {
         $repository = $pullRequest->repository;
         [$owner, $repo] = explode('/', $repository->full_name, 2);
-        $diff = $github->getPullRequestDiff($owner, $repo, $pullRequest->number);
+        $context = $this->buildContext($pullRequest, $github);
 
         $system = ReviewRavenPrompt::system($settings);
 
         $messages = [
             ['role' => 'system', 'content' => $system],
-            ['role' => 'user', 'content' => "PR #{$pullRequest->number}\n\nDIFF:\n{$diff}"],
+            ['role' => 'user', 'content' => $context->toPrompt((string) $pullRequest->number)],
         ];
 
         $toolReads = 0;
@@ -157,6 +204,19 @@ class AiReviewService
         $response->throw();
 
         return $response->json();
+    }
+
+    /**
+     * Keep a diff inside the configured character budget without splitting it
+     * into an unbounded prompt.
+     */
+    private function limitContext(string $diff, int $limit): string
+    {
+        if ($limit <= 0 || mb_strlen($diff) <= $limit) {
+            return $diff;
+        }
+
+        return mb_substr($diff, 0, $limit)."\n… (diff truncated to {$limit} characters)";
     }
 
     /**

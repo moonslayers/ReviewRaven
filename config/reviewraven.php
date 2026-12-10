@@ -9,4 +9,7 @@ return [
     'max_diff_lines' => 2000,
     'ai_deadline_seconds' => 540,
     'ai_call_timeout' => 300,
+    'context_max_full_diff_chars' => 150000,
+    'context_max_incremental_diff_chars' => 60000,
+    'context_max_previous_findings' => 50,
 ];
