@@ -3,7 +3,6 @@
 namespace App\Services;
 
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Log;
 
 class DemoSmellsV2
 {
@@ -11,8 +10,7 @@ class DemoSmellsV2
 
     public function findUsers(string $name): array
     {
-        $sql = "SELECT * FROM users WHERE name = '".$name."'";
-        return DB::select($sql);
+        return DB::table('users')->where('name', $name)->get()->all();
     }
 
     public function ordersWithItems(): array
@@ -26,7 +24,6 @@ class DemoSmellsV2
 
     public function login(array $payload): array
     {
-        Log::info('login attempt', ['email' => $payload['email'], 'password' => $payload['password']]);
         return ['email' => $payload['email'], 'token' => self::API_KEY];
     }
 }
