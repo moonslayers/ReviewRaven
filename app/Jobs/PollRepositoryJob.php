@@ -138,15 +138,10 @@ class PollRepositoryJob implements ShouldBeUnique, ShouldQueue
                     ->where('number', $number)
                     ->first();
 
-                if (! $isDraft && $headSha && $pullRequest && $pullRequest->last_reviewed_sha !== $headSha) {
-                    $alreadyRunning = $pullRequest->reviewRuns()
-                        ->where('status', 'running')
-                        ->where('head_sha', $headSha)
-                        ->exists();
-
-                    if (! $alreadyRunning && class_exists(ReviewPullRequestJob::class)) {
-                        ReviewPullRequestJob::dispatch($pullRequest->id)->onQueue('reviews');
-                    }
+                // Deduplication lives in ReviewPullRequestJob (ShouldBeUnique +
+                // atomic claim), so dispatching here can never double-run it.
+                if (! $isDraft && $headSha && $pullRequest && $pullRequest->last_reviewed_sha !== $headSha && class_exists(ReviewPullRequestJob::class)) {
+                    ReviewPullRequestJob::dispatch($pullRequest->id)->onQueue('reviews');
                 }
             }
         } catch (\Throwable $e) {

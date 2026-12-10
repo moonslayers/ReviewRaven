@@ -10,14 +10,17 @@ use App\Services\AI\ReviewRavenPrompt;
 use App\Services\GitHub\GitHubFileService;
 use App\Services\ReviewPublisher;
 use Illuminate\Bus\Queueable;
+use Illuminate\Contracts\Queue\ShouldBeUnique;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Throwable;
 
-class ReviewPullRequestJob implements ShouldQueue
+class ReviewPullRequestJob implements ShouldBeUnique, ShouldQueue
 {
     use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
 
@@ -25,7 +28,14 @@ class ReviewPullRequestJob implements ShouldQueue
 
     public int $tries = 1;
 
+    public int $uniqueFor = 600;
+
     public function __construct(public int $pullRequestId) {}
+
+    public function uniqueId(): string
+    {
+        return (string) $this->pullRequestId;
+    }
 
     public function handle(AiReviewService $ai, ReviewPublisher $publisher): void
     {
@@ -37,123 +47,154 @@ class ReviewPullRequestJob implements ShouldQueue
             return;
         }
 
-        $alreadyRunning = $pullRequest->reviewRuns()
-            ->where('status', 'running')
-            ->where('head_sha', $pullRequest->head_sha)
-            ->exists();
-        if ($alreadyRunning) {
+        $lock = Cache::lock('review:pull-request:'.$pullRequest->id, $this->timeout + 60);
+        if (! $lock->get()) {
             return;
         }
 
-        $isUpdate = filled($pullRequest->github_review_id);
-        $reviewVersion = (int) $pullRequest->review_version + 1;
+        try {
+            $pullRequest = $this->claimRun($pullRequest);
+            if (! $pullRequest instanceof PullRequest) {
+                return;
+            }
 
-        $token = $connection->token;
-        $github = new GitHubFileService($token);
-        $user = $connection->user;
-        $settings = AgentSetting::firstOrNew(['user_id' => $user->id], ReviewRavenPrompt::agentDefaults());
-        if (! $settings->exists) {
-            $settings->save();
-        }
+            $isUpdate = filled($pullRequest->github_review_id);
 
-        $pullRequest->update(['review_status' => 'running']);
+            $token = $connection->token;
+            $github = new GitHubFileService($token);
+            $user = $connection->user;
+            $settings = AgentSetting::firstOrNew(['user_id' => $user->id], ReviewRavenPrompt::agentDefaults());
+            if (! $settings->exists) {
+                $settings->save();
+            }
 
-        $providers = $ai->providersFor($pullRequest);
-        $lastError = null;
+            $providers = $ai->providersFor($pullRequest);
+            $lastError = null;
 
-        foreach ($providers as $provider) {
-            $run = ReviewRun::create([
-                'pull_request_id' => $pullRequest->id,
-                'ai_provider_id' => $provider->id,
-                'model' => $provider->model,
-                'status' => 'running',
-                'head_sha' => $pullRequest->head_sha,
-                'started_at' => now(),
-            ]);
+            foreach ($providers as $provider) {
+                $run = ReviewRun::create([
+                    'pull_request_id' => $pullRequest->id,
+                    'ai_provider_id' => $provider->id,
+                    'model' => $provider->model,
+                    'status' => 'running',
+                    'head_sha' => $pullRequest->head_sha,
+                    'started_at' => now(),
+                ]);
 
-            try {
-                $result = $ai->review($pullRequest, $settings, $provider, $github);
+                try {
+                    $result = $ai->review($pullRequest, $settings, $provider, $github);
 
-                $severityRank = ['info' => 1, 'warning' => 2, 'error' => 3];
-                $minRank = $severityRank[$settings->min_severity] ?? 1;
-                $ignored = $settings->ignored_paths ?? [];
+                    $severityRank = ['info' => 1, 'warning' => 2, 'error' => 3];
+                    $minRank = $severityRank[$settings->min_severity] ?? 1;
+                    $ignored = $settings->ignored_paths ?? [];
 
-                $findings = array_values(array_filter($result['findings'], function (array $finding) use ($minRank, $ignored, $severityRank) {
-                    $severity = $finding['severity'] ?? 'info';
-                    if (($severityRank[$severity] ?? 1) < $minRank) {
-                        return false;
-                    }
-                    foreach ($ignored as $pattern) {
-                        if (Str::is($pattern, $finding['path'] ?? '')) {
+                    $findings = array_values(array_filter($result['findings'], function (array $finding) use ($minRank, $ignored, $severityRank) {
+                        $severity = $finding['severity'] ?? 'info';
+                        if (($severityRank[$severity] ?? 1) < $minRank) {
                             return false;
                         }
+                        foreach ($ignored as $pattern) {
+                            if (Str::is($pattern, $finding['path'] ?? '')) {
+                                return false;
+                            }
+                        }
+
+                        return true;
+                    }));
+
+                    $event = $settings->review_event ?: 'COMMENT';
+                    $maxInline = (int) ($settings->max_inline_comments ?? 10);
+
+                    $guide = $result['review'] ?? [];
+
+                    if ($isUpdate) {
+                        $review = $publisher->publishUpdate(
+                            $pullRequest,
+                            $token,
+                            $result['summary'],
+                            $findings,
+                            $event,
+                            $maxInline,
+                            $run,
+                            null,
+                            $guide
+                        );
+                    } else {
+                        $review = $publisher->publishInitial(
+                            $pullRequest,
+                            $token,
+                            $result['summary'],
+                            $findings,
+                            $event,
+                            $maxInline,
+                            $run,
+                            null,
+                            $guide
+                        );
                     }
 
-                    return true;
-                }));
+                    $cost = ((($result['tokens_in'] / 1000) * (float) config('reviewraven.costs.input_per_1k', 0.002))
+                        + (($result['tokens_out'] / 1000) * (float) config('reviewraven.costs.output_per_1k', 0.008)));
 
-                $event = $settings->review_event ?: 'COMMENT';
-                $maxInline = (int) ($settings->max_inline_comments ?? 10);
+                    $run->update([
+                        'status' => 'completed',
+                        'tokens_in' => $result['tokens_in'],
+                        'tokens_out' => $result['tokens_out'],
+                        'cost_estimate' => $cost,
+                        'github_review_id' => $review['id'] ?? $run->github_review_id,
+                        'finished_at' => now(),
+                    ]);
 
-                $guide = $result['review'] ?? [];
+                    $pullRequest->update([
+                        'last_reviewed_sha' => $pullRequest->head_sha,
+                        'review_status' => 'reviewed',
+                        'github_review_id' => $pullRequest->github_review_id ?: ($review['id'] ?? null),
+                    ]);
 
-                if ($isUpdate) {
-                    $review = $publisher->publishUpdate(
-                        $pullRequest,
-                        $token,
-                        $result['summary'],
-                        $findings,
-                        $event,
-                        $maxInline,
-                        $run,
-                        $reviewVersion,
-                        $guide
-                    );
-                } else {
-                    $review = $publisher->publishInitial(
-                        $pullRequest,
-                        $token,
-                        $result['summary'],
-                        $findings,
-                        $event,
-                        $maxInline,
-                        $run,
-                        $reviewVersion,
-                        $guide
-                    );
+                    return;
+                } catch (Throwable $e) {
+                    $lastError = $e->getMessage();
+                    $run->update([
+                        'status' => 'failed',
+                        'error' => $lastError,
+                        'finished_at' => now(),
+                    ]);
+
+                    if ($publisher->published) {
+                        throw $e;
+                    }
                 }
-
-                $cost = ((($result['tokens_in'] / 1000) * (float) config('reviewraven.costs.input_per_1k', 0.002))
-                    + (($result['tokens_out'] / 1000) * (float) config('reviewraven.costs.output_per_1k', 0.008)));
-
-                $run->update([
-                    'status' => 'completed',
-                    'tokens_in' => $result['tokens_in'],
-                    'tokens_out' => $result['tokens_out'],
-                    'cost_estimate' => $cost,
-                    'github_review_id' => $review['id'] ?? $run->github_review_id,
-                    'finished_at' => now(),
-                ]);
-
-                $pullRequest->update([
-                    'last_reviewed_sha' => $pullRequest->head_sha,
-                    'review_status' => 'reviewed',
-                    'github_review_id' => $pullRequest->github_review_id ?: ($review['id'] ?? null),
-                ]);
-
-                return;
-            } catch (Throwable $e) {
-                $lastError = $e->getMessage();
-                $run->update([
-                    'status' => 'failed',
-                    'error' => $lastError,
-                    'finished_at' => now(),
-                ]);
             }
-        }
 
-        $pullRequest->update(['review_status' => 'failed']);
-        throw new \RuntimeException($lastError ?: 'All AI providers failed');
+            $pullRequest->update(['review_status' => 'failed']);
+            throw new \RuntimeException($lastError ?: 'All AI providers failed');
+        } finally {
+            $lock->release();
+        }
+    }
+
+    /**
+     * Atomically claim the pull request: reclaim stale runs, reject a fresh
+     * concurrent one and mark the request running.
+     */
+    private function claimRun(PullRequest $pullRequest): ?PullRequest
+    {
+        return DB::transaction(function () use ($pullRequest): ?PullRequest {
+            $fresh = PullRequest::query()->whereKey($pullRequest->getKey())->lockForUpdate()->firstOrFail();
+
+            $fresh->reviewRuns()
+                ->where('status', 'running')
+                ->where('started_at', '<', now()->subSeconds($this->timeout + 60))
+                ->update(['status' => 'failed', 'error' => 'Stale run reclaimed', 'finished_at' => now()]);
+
+            if ($fresh->reviewRuns()->where('status', 'running')->exists()) {
+                return null;
+            }
+
+            $fresh->update(['review_status' => 'running']);
+
+            return $fresh;
+        });
     }
 
     public function failed(Throwable $exception): void

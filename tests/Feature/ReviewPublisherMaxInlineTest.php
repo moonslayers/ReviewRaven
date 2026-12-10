@@ -2,29 +2,24 @@
 
 use App\Models\PullRequest;
 use App\Models\ReviewComment;
+use App\Services\AI\ReviewRavenPrompt;
 use App\Services\ReviewPublisher;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
 
-it('publishes all findings in the main review regardless of max_inline', function () {
+it('publishes the capped findings in the main review regardless of max_inline', function () {
     Http::fake(['*' => Http::response(['id' => 1], 201)]);
     $pr = PullRequest::factory()->create();
     $findings = [];
     for ($i = 0; $i < 30; $i++) {
         $sev = $i % 3 === 0 ? 'error' : ($i % 3 === 1 ? 'warning' : 'info');
-        $findings[] = ['path' => 'foo.php', 'line' => 1, 'severity' => $sev, 'body' => "finding $i"];
+        $findings[] = ['path' => 'foo.php', 'line' => $i + 1, 'severity' => $sev, 'body' => "finding $i"];
     }
 
     app(ReviewPublisher::class)->publish($pr, 'ghp_test', 'summary', $findings, 'COMMENT', 10);
 
     Http::assertSent(function (Request $request): bool {
         $body = (string) ($request['body'] ?? '');
-
-        for ($i = 0; $i < 30; $i++) {
-            if (! str_contains($body, "finding {$i}")) {
-                return false;
-            }
-        }
 
         return $request->method() === 'POST'
             && str_ends_with($request->url(), '/reviews')
@@ -34,7 +29,7 @@ it('publishes all findings in the main review regardless of max_inline', functio
     });
 
     expect($pr->fresh()->review_version)->toBe(1)
-        ->and(ReviewComment::count())->toBe(30);
+        ->and(ReviewComment::count())->toBe(ReviewRavenPrompt::MAX_FINDINGS);
 });
 
 it('publishes no inline comments when max_inline is 0', function () {

@@ -7,4 +7,5 @@ return [
     ],
     'max_tool_reads' => 10,
     'max_diff_lines' => 2000,
+    'ai_deadline_seconds' => 240,
 ];

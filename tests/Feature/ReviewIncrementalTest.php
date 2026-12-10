@@ -243,6 +243,48 @@ it('tracks findings differentially on update without inline API', function () {
         ->toContain('src/foo.php:4');
 });
 
+it('matches duplicate active comments per line and resolves the leftovers', function () {
+    fakeGithubPublisher();
+    $pr = builderPullRequest();
+    $pr->update(['github_review_id' => '555', 'review_version' => 1]);
+
+    $first = ReviewComment::factory()->create([
+        'pull_request_id' => $pr->id,
+        'review_run_id' => null,
+        'path' => 'src/foo.php',
+        'line' => 2,
+        'body_hash' => hash('sha256', 'first body'),
+        'commit_sha' => 'oldsha',
+        'status' => 'active',
+    ]);
+    $second = ReviewComment::factory()->create([
+        'pull_request_id' => $pr->id,
+        'review_run_id' => null,
+        'path' => 'src/foo.php',
+        'line' => 2,
+        'body_hash' => hash('sha256', 'second body'),
+        'commit_sha' => 'oldsha',
+        'status' => 'active',
+    ]);
+
+    app(ReviewPublisher::class)->publishUpdate(
+        $pr,
+        'ghp_test',
+        'summary',
+        [['path' => 'src/foo.php', 'line' => 2, 'severity' => 'error', 'body' => 'one finding']],
+        'COMMENT',
+        10,
+    );
+
+    expect($first->fresh()->status)->toBe('active')
+        ->and($second->fresh()->status)->toBe('resolved')
+        ->and(ReviewComment::count())->toBe(2);
+
+    $body = sentReviewBody('PUT', '/reviews/555');
+    expect($body)->toContain('♻️ Persistentes: `src/foo.php:2`')
+        ->toContain('✅ Resueltos: `src/foo.php:2`');
+});
+
 it('marks fixed findings resolved without GraphQL', function () {
     fakeGithubPublisher();
     $pr = builderPullRequest();

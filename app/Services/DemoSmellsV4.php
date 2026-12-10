@@ -13,16 +13,39 @@ class DemoSmellsV4
 
     public function refund(int $orderId, float $amount): float
     {
-        $order = DB::table('orders')->where('id', $orderId)->first();
+        $amountCents = (int) round($amount * 100);
 
-        if ($order === null) {
-            throw new \InvalidArgumentException("Order {$orderId} not found.");
+        if ($amountCents <= 0) {
+            throw new \InvalidArgumentException('Refund amount must be positive.');
         }
 
-        $newTotal = $order->total - $amount;
-        DB::table('orders')->where('id', $orderId)->update(['total' => $newTotal]);
+        return DB::transaction(function () use ($orderId, $amountCents): float {
+            $order = DB::table('orders')->where('id', $orderId)->lockForUpdate()->first();
 
-        return $newTotal;
+            if ($order === null) {
+                throw new \InvalidArgumentException("Order {$orderId} not found.");
+            }
+
+            $totalCents = (int) round((float) $order->total * 100);
+            $newTotalCents = $totalCents - $amountCents;
+
+            if ($newTotalCents < 0) {
+                throw new \InvalidArgumentException("Refund exceeds the total of order {$orderId}.");
+            }
+
+            $newTotal = $newTotalCents / 100;
+
+            $affected = DB::table('orders')
+                ->where('id', $orderId)
+                ->where('total', '>=', $amountCents / 100)
+                ->update(['total' => $newTotal]);
+
+            if ($affected === 0) {
+                throw new \RuntimeException("Concurrent refund detected for order {$orderId}.");
+            }
+
+            return $newTotal;
+        });
     }
 
     public function initials(string $name): string

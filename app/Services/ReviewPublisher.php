@@ -5,13 +5,26 @@ namespace App\Services;
 use App\Models\PullRequest;
 use App\Models\ReviewComment;
 use App\Models\ReviewRun;
+use App\Services\AI\ReviewRavenPrompt;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 
 class ReviewPublisher
 {
     private const API = 'https://api.github.com';
+
+    /**
+     * GitHub rejects review bodies above 65,536 characters; keep a safety margin.
+     */
+    private const MAX_BODY_LENGTH = 60000;
+
+    /**
+     * Set once GitHub accepted the review, so callers never retry publication
+     * with another provider after a later (DB) failure.
+     */
+    public bool $published = false;
 
     private const SECTIONS = [
         'outside' => ['title' => '⚪ Outside diff', 'icon' => '⚪'],
@@ -35,10 +48,17 @@ class ReviewPublisher
     {
         [$owner, $repo] = explode('/', $pullRequest->repository->full_name, 2);
 
-        $findings = $this->sortFindings($findings);
-        $version = max(1, $version ?? ((int) $pullRequest->review_version + 1));
+        $this->published = false;
+        $findings = $this->normalizeFindings($findings);
+        $version = $this->reserveVersion($pullRequest, false);
 
-        $body = $this->composeBody($version, (string) $pullRequest->head_sha, $summary, $findings, null, $guide);
+        [$body, $findings] = $this->fitBody(
+            $findings,
+            fn (array $subset): array => [
+                $this->composeBody($version, (string) $pullRequest->head_sha, $summary, $subset, null, $guide),
+                null,
+            ],
+        );
 
         $review = Http::withToken($token)
             ->withHeaders(['Accept' => 'application/vnd.github+json'])
@@ -50,11 +70,14 @@ class ReviewPublisher
                 'comments' => [],
             ])->throw()->json();
 
-        foreach ($findings as $finding) {
-            $this->createFindingComment($pullRequest, $finding, $run);
-        }
+        $this->published = true;
+        $this->persistReviewId($pullRequest, $review, $run);
 
-        $pullRequest->update(['review_version' => $version]);
+        DB::transaction(function () use ($pullRequest, $findings, $run): void {
+            foreach ($findings as $finding) {
+                $this->createFindingComment($pullRequest, $finding, $run);
+            }
+        });
 
         return is_array($review) ? $review : [];
     }
@@ -70,16 +93,27 @@ class ReviewPublisher
 
         [$owner, $repo] = explode('/', $pullRequest->repository->full_name, 2);
 
-        $findings = $this->sortFindings($findings);
-        $version = max(2, $version ?? ((int) $pullRequest->review_version + 1));
-        $diff = $this->diffAgainstActive($pullRequest, $findings);
+        $this->published = false;
+        $findings = $this->dedupeByKey($this->normalizeFindings($findings));
+        $version = $this->reserveVersion($pullRequest, true);
 
-        $body = $this->composeBody($version, (string) $pullRequest->head_sha, $summary, $findings, [
-            'previous' => max(1, $version - 1),
-            'new' => array_map(fn (array $finding) => $this->findingKey($finding), $diff['new']),
-            'persistent' => array_map(fn (array $pair) => $this->findingKey($pair[1]), $diff['matched']),
-            'resolved' => $diff['resolved']->map(fn (ReviewComment $comment) => $this->commentKey($comment))->values()->all(),
-        ], $guide);
+        $diff = [];
+        [$body, $findings, $diff] = $this->fitBody(
+            $findings,
+            function (array $subset) use ($pullRequest, $version, $summary, $guide): array {
+                $diff = $this->diffAgainstActive($pullRequest, $subset);
+
+                return [
+                    $this->composeBody($version, (string) $pullRequest->head_sha, $summary, $subset, [
+                        'previous' => max(1, $version - 1),
+                        'new' => array_map(fn (array $finding) => $this->findingKey($finding), $diff['new']),
+                        'persistent' => array_map(fn (array $pair) => $this->findingKey($pair[1]), $diff['matched']),
+                        'resolved' => $diff['resolved']->map(fn (ReviewComment $comment) => $this->commentKey($comment))->values()->all(),
+                    ], $guide),
+                    $diff,
+                ];
+            },
+        );
 
         $review = Http::withToken($token)
             ->withHeaders(['Accept' => 'application/vnd.github+json'])
@@ -89,8 +123,11 @@ class ReviewPublisher
                 'body' => $body,
             ])->throw()->json();
 
-        $this->applyUpdate($pullRequest, $diff, $run);
-        $pullRequest->update(['review_version' => $version]);
+        $this->published = true;
+
+        DB::transaction(function () use ($pullRequest, $diff, $run): void {
+            $this->applyUpdate($pullRequest, $diff, $run);
+        });
 
         return is_array($review) ? $review : [];
     }
@@ -109,6 +146,87 @@ class ReviewPublisher
 
     /**
      * @param  array<int, array<string, mixed>>  $findings
+     * @return array<int, array<string, mixed>>
+     */
+    private function normalizeFindings(array $findings): array
+    {
+        return array_slice($this->sortFindings($findings), 0, ReviewRavenPrompt::MAX_FINDINGS);
+    }
+
+    /**
+     * Keep one finding per path:line so a single active comment is never
+     * matched twice and the differential update stays stable.
+     *
+     * @param  array<int, array<string, mixed>>  $findings
+     * @return array<int, array<string, mixed>>
+     */
+    private function dedupeByKey(array $findings): array
+    {
+        $seen = [];
+        $unique = [];
+        foreach ($findings as $finding) {
+            $key = $this->findingKey($finding);
+            if (isset($seen[$key])) {
+                continue;
+            }
+            $seen[$key] = true;
+            $unique[] = $finding;
+        }
+
+        return $unique;
+    }
+
+    /**
+     * Reserve the next version atomically so concurrent or retried jobs can
+     * never reuse or downgrade it. A failed publication leaves a gap.
+     */
+    private function reserveVersion(PullRequest $pullRequest, bool $isUpdate): int
+    {
+        return DB::transaction(function () use ($pullRequest, $isUpdate): int {
+            $fresh = PullRequest::query()->whereKey($pullRequest->getKey())->lockForUpdate()->firstOrFail();
+            $version = max($isUpdate ? 2 : 1, (int) $fresh->review_version + 1);
+            $fresh->update(['review_version' => $version]);
+            $pullRequest->setAttribute('review_version', $version);
+
+            return $version;
+        });
+    }
+
+    /**
+     * Compose the body and drop the lowest-severity findings until it fits
+     * GitHub's review body limit (or nothing is left).
+     *
+     * @param  array<int, array<string, mixed>>  $findings
+     * @param  callable(array<int, array<string, mixed>>): array{0: string, 1: mixed}  $render
+     * @return array{0: string, 1: array<int, array<string, mixed>>, 2: mixed}
+     */
+    private function fitBody(array $findings, callable $render): array
+    {
+        while (true) {
+            [$body, $extra] = $render($findings);
+            if (mb_strlen($body) <= self::MAX_BODY_LENGTH || $findings === []) {
+                return [mb_substr($body, 0, self::MAX_BODY_LENGTH), $findings, $extra];
+            }
+            array_pop($findings);
+        }
+    }
+
+    /**
+     * @param  array<string, mixed>|null  $review
+     */
+    private function persistReviewId(PullRequest $pullRequest, ?array $review, ?ReviewRun $run): void
+    {
+        $reviewId = $review['id'] ?? null;
+        if ($reviewId === null) {
+            return;
+        }
+
+        $pullRequest->forceFill(['github_review_id' => (string) $reviewId])->save();
+        $run?->update(['github_review_id' => $reviewId]);
+    }
+
+    /**
+     * @param  array<int, array<string, mixed>>  $findings
      * @return array{matched: array<int, array{0: ReviewComment, 1: array<string, mixed>}>, new: array<int, array<string, mixed>>, resolved: Collection<int, ReviewComment>}
      */
     private function diffAgainstActive(PullRequest $pullRequest, array $findings): array
@@ -119,16 +237,18 @@ class ReviewPublisher
             ->where('status', 'active')
             ->orderBy('id')
             ->get() as $comment) {
-            $remaining[$this->commentKey($comment)] ??= $comment;
+            $remaining[$this->commentKey($comment)][] = $comment;
         }
 
         $matched = [];
         $new = [];
         foreach ($findings as $finding) {
             $key = $this->findingKey($finding);
-            if (isset($remaining[$key])) {
-                $matched[] = [$remaining[$key], $finding];
-                unset($remaining[$key]);
+            if (! empty($remaining[$key])) {
+                $matched[] = [array_shift($remaining[$key]), $finding];
+                if ($remaining[$key] === []) {
+                    unset($remaining[$key]);
+                }
 
                 continue;
             }
@@ -136,7 +256,9 @@ class ReviewPublisher
             $new[] = $finding;
         }
 
-        return ['matched' => $matched, 'new' => $new, 'resolved' => collect(array_values($remaining))];
+        $resolved = collect($remaining)->flatten(1)->values();
+
+        return ['matched' => $matched, 'new' => $new, 'resolved' => $resolved];
     }
 
     /**

@@ -44,6 +44,7 @@ class AiReviewService
 
         $toolReads = 0;
         $maxReads = (int) config('reviewraven.max_tool_reads', 10);
+        $deadline = now()->addSeconds((int) config('reviewraven.ai_deadline_seconds', 240));
 
         for ($i = 0; $i < 8; $i++) {
             $response = $this->chat($provider, $messages, [
@@ -60,7 +61,7 @@ class AiReviewService
                         'required' => ['path'],
                     ],
                 ],
-            ]);
+            ], $deadline);
 
             if ($provider->type === 'anthropic_compatible') {
                 $content = $response['content'] ?? [];
@@ -109,10 +110,11 @@ class AiReviewService
         throw new \RuntimeException('LLM did not return final JSON');
     }
 
-    private function chat(AiProvider $provider, array $messages, array $tools): array
+    private function chat(AiProvider $provider, array $messages, array $tools, ?\DateTimeInterface $deadline = null): array
     {
         $base = rtrim($provider->base_url, '/');
         $headers = array_merge(['Content-Type' => 'application/json'], $provider->extra_headers ?? []);
+        $timeout = $this->timeoutFor($deadline);
 
         if ($provider->type === 'anthropic_compatible') {
             $anthropicTools = [];
@@ -124,7 +126,7 @@ class AiReviewService
                 ];
             }
             $response = Http::withToken($provider->api_key)
-                ->timeout(180)->retry(2, 200)
+                ->timeout($timeout)
                 ->withHeaders(array_merge($headers, ['anthropic-version' => '2023-06-01']))
                 ->post("{$base}/messages", [
                     'model' => $provider->model,
@@ -144,7 +146,7 @@ class AiReviewService
         }
 
         $response = Http::withToken($provider->api_key)
-            ->timeout(180)->retry(2, 200)
+            ->timeout($timeout)
             ->withHeaders($headers)
             ->post("{$base}/chat/completions", [
                 'model' => $provider->model,
@@ -155,6 +157,24 @@ class AiReviewService
         $response->throw();
 
         return $response->json();
+    }
+
+    /**
+     * Keep every HTTP call inside the overall review deadline so the worker
+     * timeout can never kill a request mid-spend.
+     */
+    private function timeoutFor(?\DateTimeInterface $deadline): int
+    {
+        if ($deadline === null) {
+            return 60;
+        }
+
+        $remaining = $deadline->getTimestamp() - now()->getTimestamp();
+        if ($remaining <= 0) {
+            throw new \RuntimeException('AI review deadline exceeded');
+        }
+
+        return max(1, min(120, $remaining));
     }
 
     private function parseResult(string $text, array $response): array
