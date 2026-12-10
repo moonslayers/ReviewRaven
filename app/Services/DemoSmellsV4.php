@@ -6,6 +6,13 @@ use Illuminate\Support\Facades\DB;
 
 class DemoSmellsV4
 {
+    public function initials(string $name): string
+    {
+        $parts = preg_split('/\s+/u', trim($name)) ?: [];
+
+        return implode('', array_map(fn (string $part): string => mb_substr($part, 0, 1), $parts));
+    }
+
     public function findUser(string $email): array
     {
         return DB::select('SELECT * FROM users WHERE email = ?', [$email]);
@@ -46,12 +53,5 @@ class DemoSmellsV4
 
             return $newTotal;
         });
-    }
-
-    public function initials(string $name): string
-    {
-        $parts = preg_split('/\s+/u', trim($name)) ?: [];
-
-        return implode('', array_map(fn (string $part): string => mb_substr($part, 0, 1), $parts));
     }
 }
