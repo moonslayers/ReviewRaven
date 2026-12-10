@@ -13,6 +13,21 @@
                 <flux:navbar.item icon="layout-grid" :href="route('dashboard')" :current="request()->routeIs('dashboard')" wire:navigate>
                     {{ __('Dashboard') }}
                 </flux:navbar.item>
+                <flux:navbar.item icon="folder-git-2" :href="route('repositories.index')" :current="request()->routeIs('repositories.*')" wire:navigate>
+                    {{ __('Repositorios') }}
+                </flux:navbar.item>
+                <flux:navbar.item icon="link" :href="route('github-connections.index')" :current="request()->routeIs('github-connections.*')" wire:navigate>
+                    {{ __('Conexiones GitHub') }}
+                </flux:navbar.item>
+                <flux:navbar.item icon="clock" :href="route('review-history.index')" :current="request()->routeIs('review-history.*')" wire:navigate>
+                    {{ __('Review History') }}
+                </flux:navbar.item>
+                <flux:navbar.item icon="cpu-chip" :href="route('ai-providers.edit')" :current="request()->routeIs('ai-providers.*')" wire:navigate>
+                    {{ __('AI Providers') }}
+                </flux:navbar.item>
+                <flux:navbar.item icon="adjustments-horizontal" :href="route('agent-settings.edit')" :current="request()->routeIs('agent-settings.*')" wire:navigate>
+                    {{ __('Agent Settings') }}
+                </flux:navbar.item>
             </flux:navbar>
 
             <flux:spacer />
@@ -63,7 +78,13 @@
                         {{ __('Conexiones GitHub') }}
                     </flux:sidebar.item>
                     <flux:sidebar.item icon="clock" :href="route('review-history.index')" :current="request()->routeIs('review-history.*')" wire:navigate>
-                        {{ __('Historial') }}
+                        {{ __('Review History') }}
+                    </flux:sidebar.item>
+                    <flux:sidebar.item icon="cpu-chip" :href="route('ai-providers.edit')" :current="request()->routeIs('ai-providers.*')" wire:navigate>
+                        {{ __('AI Providers') }}
+                    </flux:sidebar.item>
+                    <flux:sidebar.item icon="adjustments-horizontal" :href="route('agent-settings.edit')" :current="request()->routeIs('agent-settings.*')" wire:navigate>
+                        {{ __('Agent Settings') }}
                     </flux:sidebar.item>
                 </flux:sidebar.group>
             </flux:sidebar.nav>

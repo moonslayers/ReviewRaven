@@ -22,7 +22,13 @@
                         {{ __('Conexiones GitHub') }}
                     </flux:sidebar.item>
                     <flux:sidebar.item icon="clock" :href="route('review-history.index')" :current="request()->routeIs('review-history.*')" wire:navigate>
-                        {{ __('Historial') }}
+                        {{ __('Review History') }}
+                    </flux:sidebar.item>
+                    <flux:sidebar.item icon="cpu-chip" :href="route('ai-providers.edit')" :current="request()->routeIs('ai-providers.*')" wire:navigate>
+                        {{ __('AI Providers') }}
+                    </flux:sidebar.item>
+                    <flux:sidebar.item icon="adjustments-horizontal" :href="route('agent-settings.edit')" :current="request()->routeIs('agent-settings.*')" wire:navigate>
+                        {{ __('Agent Settings') }}
                     </flux:sidebar.item>
                 </flux:sidebar.group>
             </flux:sidebar.nav>
