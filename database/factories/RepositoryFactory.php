@@ -18,7 +18,7 @@ class RepositoryFactory extends Factory
             'full_name' => fake()->userName().'/'.fake()->slug(),
             'default_branch' => 'main',
             'is_active' => true,
-            'poll_interval_minutes' => 5,
+            'poll_interval_minutes' => 1,
         ];
     }
 }

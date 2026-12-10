@@ -44,7 +44,8 @@ class GithubConnectionService
                 'github_connection_id' => $connection->id,
                 'full_name' => $repo['full_name'],
                 'default_branch' => $repo['default_branch'] ?? 'main',
-                'poll_interval_minutes' => 15,
+                'is_active' => false,
+                'poll_interval_minutes' => 1,
                 'updated_at' => now(),
                 'created_at' => now(),
             ];

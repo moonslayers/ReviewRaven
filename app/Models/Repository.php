@@ -15,6 +15,14 @@ class Repository extends Model
     /** @use HasFactory<RepositoryFactory> */
     use HasFactory;
 
+    /**
+     * @var array<string, mixed>
+     */
+    protected $attributes = [
+        'is_active' => false,
+        'poll_interval_minutes' => 1,
+    ];
+
     protected function casts(): array
     {
         return [

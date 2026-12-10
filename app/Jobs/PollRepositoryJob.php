@@ -139,7 +139,12 @@ class PollRepositoryJob implements ShouldBeUnique, ShouldQueue
                     ->first();
 
                 if (! $isDraft && $headSha && $pullRequest && $pullRequest->last_reviewed_sha !== $headSha) {
-                    if (class_exists(ReviewPullRequestJob::class)) {
+                    $alreadyRunning = $pullRequest->reviewRuns()
+                        ->where('status', 'running')
+                        ->where('head_sha', $headSha)
+                        ->exists();
+
+                    if (! $alreadyRunning && class_exists(ReviewPullRequestJob::class)) {
                         ReviewPullRequestJob::dispatch($pullRequest->id)->onQueue('reviews');
                     }
                 }

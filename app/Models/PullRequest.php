@@ -9,7 +9,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
-#[Fillable(['repository_id', 'number', 'head_sha', 'last_reviewed_sha', 'state', 'is_draft', 'last_seen_at', 'review_status'])]
+#[Fillable(['repository_id', 'number', 'head_sha', 'last_reviewed_sha', 'state', 'is_draft', 'last_seen_at', 'review_status', 'github_review_id', 'review_version'])]
 class PullRequest extends Model
 {
     /** @use HasFactory<PullRequestFactory> */
@@ -31,5 +31,10 @@ class PullRequest extends Model
     public function reviewRuns(): HasMany
     {
         return $this->hasMany(ReviewRun::class);
+    }
+
+    public function reviewComments(): HasMany
+    {
+        return $this->hasMany(ReviewComment::class);
     }
 }

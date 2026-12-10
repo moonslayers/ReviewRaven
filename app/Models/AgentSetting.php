@@ -8,7 +8,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
-#[Fillable(['user_id', 'instructions', 'min_severity', 'max_inline_comments', 'ignored_paths', 'review_event', 'language'])]
+#[Fillable(['user_id', 'instructions', 'extra_instructions', 'min_severity', 'max_inline_comments', 'ignored_paths', 'review_event', 'language'])]
 class AgentSetting extends Model
 {
     /** @use HasFactory<AgentSettingFactory> */

@@ -35,7 +35,7 @@ class AiReviewService
         [$owner, $repo] = explode('/', $repository->full_name, 2);
         $diff = $github->getPullRequestDiff($owner, $repo, $pullRequest->number);
 
-        $system = "You are a senior code reviewer. Analyze the pull request diff and return ONLY valid JSON with keys: summary (string), findings (array of {path,line,severity,body,suggestion}). severity must be one of info,warning,error. Use ReadFile tool only if diff is insufficient, maximum 10 files. Language: {$settings->language}. Minimum severity: {$settings->min_severity}. Instructions: {$settings->instructions}";
+        $system = ReviewRavenPrompt::system($settings);
 
         $messages = [
             ['role' => 'system', 'content' => $system],
@@ -124,7 +124,7 @@ class AiReviewService
                 ];
             }
             $response = Http::withToken($provider->api_key)
-                ->timeout(60)->retry(2, 200)
+                ->timeout(180)->retry(2, 200)
                 ->withHeaders(array_merge($headers, ['anthropic-version' => '2023-06-01']))
                 ->post("{$base}/messages", [
                     'model' => $provider->model,
@@ -144,7 +144,7 @@ class AiReviewService
         }
 
         $response = Http::withToken($provider->api_key)
-            ->timeout(60)->retry(2, 200)
+            ->timeout(180)->retry(2, 200)
             ->withHeaders($headers)
             ->post("{$base}/chat/completions", [
                 'model' => $provider->model,
@@ -170,9 +170,37 @@ class AiReviewService
         return [
             'summary' => (string) ($data['summary'] ?? ''),
             'findings' => array_values($data['findings'] ?? []),
+            'review' => $this->parseReviewGuide($data),
             'tokens_in' => (int) ($response['usage']['prompt_tokens'] ?? $response['usage']['input_tokens'] ?? 0),
             'tokens_out' => (int) ($response['usage']['completion_tokens'] ?? $response['usage']['output_tokens'] ?? 0),
             'model' => $response['model'] ?? null,
+        ];
+    }
+
+    /**
+     * Accepts the flat JSON contract or a nested `review` object (PR-Agent style YAML keys).
+     *
+     * @param  array<string, mixed>  $data
+     * @return array<string, mixed>
+     */
+    private function parseReviewGuide(array $data): array
+    {
+        $review = is_array($data['review'] ?? null) ? $data['review'] : [];
+        $value = fn (string ...$keys): mixed => collect($keys)
+            ->map(fn (string $key): mixed => $review[$key] ?? $data[$key] ?? null)
+            ->first(fn (mixed $candidate): bool => $candidate !== null && $candidate !== '');
+
+        $score = $value('score');
+        $effort = $value('estimated_effort', 'estimated_effort_to_review');
+
+        return [
+            'score' => is_numeric($score) ? max(0, min(100, (int) $score)) : null,
+            'estimated_effort' => is_numeric($effort) ? max(1, min(5, (int) $effort)) : null,
+            'relevant_tests' => (string) ($value('relevant_tests') ?? ''),
+            'possible_issues' => (string) ($value('possible_issues') ?? ''),
+            'security_concerns' => (string) ($value('security_concerns') ?? ''),
+            'ticket_compliance' => (string) ($value('ticket_compliance') ?? ''),
+            'key_issues_to_review' => array_values((array) ($value('key_issues_to_review') ?? [])),
         ];
     }
 }

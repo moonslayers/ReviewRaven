@@ -16,6 +16,7 @@ class AgentSettingFactory extends Factory
         return [
             'user_id' => User::factory(),
             'instructions' => fake()->sentence(),
+            'extra_instructions' => null,
             'min_severity' => 'info',
             'max_inline_comments' => 10,
             'review_event' => 'COMMENT',

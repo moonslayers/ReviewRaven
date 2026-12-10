@@ -13,8 +13,8 @@ return new class extends Migration
             $table->foreignId('github_connection_id')->constrained()->cascadeOnDelete();
             $table->string('full_name')->index();
             $table->string('default_branch')->nullable();
-            $table->boolean('is_active')->default(true);
-            $table->unsignedInteger('poll_interval_minutes')->default(5);
+            $table->boolean('is_active')->default(false);
+            $table->unsignedInteger('poll_interval_minutes')->default(1);
             $table->timestamp('last_polled_at')->nullable();
             $table->string('pulls_etag')->nullable();
             $table->text('last_error')->nullable();

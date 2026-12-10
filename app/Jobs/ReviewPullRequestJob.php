@@ -6,6 +6,7 @@ use App\Models\AgentSetting;
 use App\Models\PullRequest;
 use App\Models\ReviewRun;
 use App\Services\AI\AiReviewService;
+use App\Services\AI\ReviewRavenPrompt;
 use App\Services\GitHub\GitHubFileService;
 use App\Services\ReviewPublisher;
 use Illuminate\Bus\Queueable;
@@ -36,20 +37,26 @@ class ReviewPullRequestJob implements ShouldQueue
             return;
         }
 
+        $alreadyRunning = $pullRequest->reviewRuns()
+            ->where('status', 'running')
+            ->where('head_sha', $pullRequest->head_sha)
+            ->exists();
+        if ($alreadyRunning) {
+            return;
+        }
+
+        $isUpdate = filled($pullRequest->github_review_id);
+        $reviewVersion = (int) $pullRequest->review_version + 1;
+
         $token = $connection->token;
         $github = new GitHubFileService($token);
         $user = $connection->user;
-        $settings = AgentSetting::firstOrNew(['user_id' => $user->id], [
-            'instructions' => 'Review carefully.',
-            'min_severity' => 'info',
-            'max_inline_comments' => 10,
-            'ignored_paths' => [],
-            'review_event' => 'COMMENT',
-            'language' => 'en',
-        ]);
+        $settings = AgentSetting::firstOrNew(['user_id' => $user->id], ReviewRavenPrompt::agentDefaults());
         if (! $settings->exists) {
             $settings->save();
         }
+
+        $pullRequest->update(['review_status' => 'running']);
 
         $providers = $ai->providersFor($pullRequest);
         $lastError = null;
@@ -60,6 +67,7 @@ class ReviewPullRequestJob implements ShouldQueue
                 'ai_provider_id' => $provider->id,
                 'model' => $provider->model,
                 'status' => 'running',
+                'head_sha' => $pullRequest->head_sha,
                 'started_at' => now(),
             ]);
 
@@ -84,14 +92,36 @@ class ReviewPullRequestJob implements ShouldQueue
                     return true;
                 }));
 
-                $review = $publisher->publish(
-                    $pullRequest,
-                    $token,
-                    $result['summary'],
-                    $findings,
-                    $settings->review_event ?: 'COMMENT',
-                    (int) ($settings->max_inline_comments ?? 10)
-                );
+                $event = $settings->review_event ?: 'COMMENT';
+                $maxInline = (int) ($settings->max_inline_comments ?? 10);
+
+                $guide = $result['review'] ?? [];
+
+                if ($isUpdate) {
+                    $review = $publisher->publishUpdate(
+                        $pullRequest,
+                        $token,
+                        $result['summary'],
+                        $findings,
+                        $event,
+                        $maxInline,
+                        $run,
+                        $reviewVersion,
+                        $guide
+                    );
+                } else {
+                    $review = $publisher->publishInitial(
+                        $pullRequest,
+                        $token,
+                        $result['summary'],
+                        $findings,
+                        $event,
+                        $maxInline,
+                        $run,
+                        $reviewVersion,
+                        $guide
+                    );
+                }
 
                 $cost = ((($result['tokens_in'] / 1000) * (float) config('reviewraven.costs.input_per_1k', 0.002))
                     + (($result['tokens_out'] / 1000) * (float) config('reviewraven.costs.output_per_1k', 0.008)));
@@ -101,13 +131,14 @@ class ReviewPullRequestJob implements ShouldQueue
                     'tokens_in' => $result['tokens_in'],
                     'tokens_out' => $result['tokens_out'],
                     'cost_estimate' => $cost,
-                    'github_review_id' => $review['id'] ?? null,
+                    'github_review_id' => $review['id'] ?? $run->github_review_id,
                     'finished_at' => now(),
                 ]);
 
                 $pullRequest->update([
                     'last_reviewed_sha' => $pullRequest->head_sha,
                     'review_status' => 'reviewed',
+                    'github_review_id' => $pullRequest->github_review_id ?: ($review['id'] ?? null),
                 ]);
 
                 return;
