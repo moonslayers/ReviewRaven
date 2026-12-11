@@ -20,6 +20,7 @@ use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Throwable;
 
@@ -177,6 +178,15 @@ class ReviewPullRequestJob implements ShouldBeUnique, ShouldBeUniqueUntilProcess
 
                     if ($publisher->published) {
                         throw $e;
+                    }
+
+                    if ($ai->isContextOverflow($e)) {
+                        Log::error('Review exhausted context after compaction/chunking', [
+                            'pull_request_id' => $pullRequest->id,
+                            'provider_id' => $provider->id,
+                            'error' => $lastError,
+                        ]);
+                        throw new \RuntimeException('CONTEXT_OVERFLOW_EXHAUSTED: '.$lastError, 0, $e);
                     }
                 }
             }
