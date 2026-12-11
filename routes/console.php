@@ -13,10 +13,7 @@ Artisan::command('inspire', function () {
 
 Schedule::call(function () {
     Repository::query()
-        ->where('is_active', true)
-        ->where(function ($q) {
-            $q->whereNull('paused_until')->orWhere('paused_until', '<=', now());
-        })
+        ->pollable()
         ->chunkById(100, function ($repos) {
             foreach ($repos as $repo) {
                 if ($repo->last_polled_at === null || $repo->last_polled_at->lte(now()->subMinutes($repo->poll_interval_minutes))) {
@@ -28,10 +25,7 @@ Schedule::call(function () {
 
 Schedule::call(function () {
     Repository::query()
-        ->where('is_active', true)
-        ->where(function ($q) {
-            $q->whereNull('paused_until')->orWhere('paused_until', '<=', now());
-        })
+        ->pollable()
         ->chunkById(100, function ($repos) {
             foreach ($repos as $repo) {
                 PollPrCommandsJob::dispatch($repo->id)->onQueue('polling');

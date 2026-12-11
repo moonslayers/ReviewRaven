@@ -2,9 +2,11 @@
 
 namespace App\Jobs;
 
+use App\Enums\PullRequestState;
 use App\Models\AgentSetting;
 use App\Models\PullRequest;
 use App\Models\Repository;
+use App\Services\GitHub\GitHubClient;
 use Carbon\Carbon;
 use Illuminate\Contracts\Queue\ShouldBeUnique;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -16,11 +18,15 @@ class PollRepositoryJob implements ShouldBeUnique, ShouldQueue
 {
     use Queueable;
 
-    public int $tries = 3;
+    public int $tries;
 
-    public int $timeout = 60;
+    public int $timeout;
 
-    public function __construct(public int $repositoryId) {}
+    public function __construct(public int $repositoryId)
+    {
+        $this->tries = (int) config('reviewraven.poll_job_tries', 3);
+        $this->timeout = (int) config('reviewraven.poll_job_timeout', 60);
+    }
 
     public function uniqueId(): string
     {
@@ -50,15 +56,15 @@ class PollRepositoryJob implements ShouldBeUnique, ShouldQueue
             $request = Http::withHeaders([
                 'Accept' => 'application/vnd.github+json',
                 'Authorization' => 'Bearer '.$token,
-                'X-GitHub-Api-Version' => '2022-11-28',
-            ])->timeout(20)->retry(2, 200, throw: false);
+                'X-GitHub-Api-Version' => (new GitHubClient)->apiVersion(),
+            ])->timeout((int) config('reviewraven.http_timeout', 20))->retry((int) config('reviewraven.http_retries', 2), (int) config('reviewraven.http_retry_delay_ms', 200), throw: false);
 
             if ($repository->pulls_etag) {
                 $request = $request->withHeaders(['If-None-Match' => $repository->pulls_etag]);
             }
 
-            $response = $request->get("https://api.github.com/repos/{$owner}/{$repo}/pulls", [
-                'state' => 'open',
+            $response = $request->get((new GitHubClient)->baseUrl()."/repos/{$owner}/{$repo}/pulls", [
+                'state' => PullRequestState::Open,
                 'sort' => 'updated',
             ]);
 
@@ -77,7 +83,7 @@ class PollRepositoryJob implements ShouldBeUnique, ShouldQueue
                 } elseif ($reset) {
                     $pausedUntil = Carbon::createFromTimestamp((int) $reset);
                 } else {
-                    $pausedUntil = now()->addMinutes(10);
+                    $pausedUntil = now()->addMinutes((int) config('reviewraven.rate_limit_pause_minutes', 10));
                 }
                 $repository->update([
                     'paused_until' => $pausedUntil,
@@ -97,7 +103,7 @@ class PollRepositoryJob implements ShouldBeUnique, ShouldQueue
             $remaining = $response->header('X-RateLimit-Remaining');
             if ((int) $remaining < 500) {
                 $reset = $response->header('X-RateLimit-Reset');
-                $pausedUntil = $reset ? Carbon::createFromTimestamp((int) $reset) : now()->addMinutes(10);
+                $pausedUntil = $reset ? Carbon::createFromTimestamp((int) $reset) : now()->addMinutes((int) config('reviewraven.rate_limit_pause_minutes', 10));
                 $repository->update(['paused_until' => $pausedUntil, 'last_error' => 'Rate limit low']);
             }
 
@@ -114,7 +120,7 @@ class PollRepositoryJob implements ShouldBeUnique, ShouldQueue
                     'repository_id' => $repository->id,
                     'number' => $pr['number'],
                     'head_sha' => $pr['head']['sha'] ?? null,
-                    'state' => $pr['state'] ?? 'open',
+                    'state' => $pr['state'] ?? PullRequestState::Open,
                     'is_draft' => (bool) ($pr['draft'] ?? false),
                     'last_seen_at' => now(),
                     'updated_at' => now(),

@@ -2,6 +2,8 @@
 
 namespace App\Jobs;
 
+use App\Enums\PullRequestReviewStatus;
+use App\Enums\ReviewRunStatus;
 use App\Models\AgentSetting;
 use App\Models\PullRequest;
 use App\Models\ReviewRun;
@@ -11,6 +13,7 @@ use App\Services\GitHub\GitHubFileService;
 use App\Services\ReviewPublisher;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldBeUnique;
+use Illuminate\Contracts\Queue\ShouldBeUniqueUntilProcessing;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
@@ -20,17 +23,22 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Throwable;
 
-class ReviewPullRequestJob implements ShouldBeUnique, ShouldQueue
+class ReviewPullRequestJob implements ShouldBeUnique, ShouldBeUniqueUntilProcessing, ShouldQueue
 {
     use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
 
-    public int $timeout = 600;
+    public int $timeout;
 
-    public int $tries = 1;
+    public int $tries;
 
-    public int $uniqueFor = 600;
+    public int $uniqueFor;
 
-    public function __construct(public int $pullRequestId, public bool $force = false) {}
+    public function __construct(public int $pullRequestId, public bool $force = false)
+    {
+        $this->timeout = (int) config('reviewraven.job_timeout', 600);
+        $this->tries = (int) config('reviewraven.job_tries', 1);
+        $this->uniqueFor = (int) config('reviewraven.job_unique_for', 600);
+    }
 
     public function uniqueId(): string
     {
@@ -50,7 +58,7 @@ class ReviewPullRequestJob implements ShouldBeUnique, ShouldQueue
             return;
         }
 
-        if (! $this->force && $pullRequest->last_reviewed_sha === $pullRequest->head_sha && $pullRequest->review_status === 'reviewed') {
+        if (! $this->force && $pullRequest->last_reviewed_sha === $pullRequest->head_sha && $pullRequest->review_status === PullRequestReviewStatus::Reviewed) {
             return;
         }
 
@@ -83,7 +91,7 @@ class ReviewPullRequestJob implements ShouldBeUnique, ShouldQueue
                     'pull_request_id' => $pullRequest->id,
                     'ai_provider_id' => $provider->id,
                     'model' => $provider->model,
-                    'status' => 'running',
+                    'status' => ReviewRunStatus::Running,
                     'head_sha' => $pullRequest->head_sha,
                     'started_at' => now(),
                 ]);
@@ -92,7 +100,7 @@ class ReviewPullRequestJob implements ShouldBeUnique, ShouldQueue
                     $result = $ai->review($pullRequest, $settings, $provider, $github);
 
                     $severityRank = ['info' => 1, 'warning' => 2, 'error' => 3];
-                    $minRank = $severityRank[$settings->min_severity] ?? 1;
+                    $minRank = $severityRank[$settings->min_severity?->value ?? 'info'] ?? 1;
                     $ignored = $settings->ignored_paths ?? [];
 
                     $findings = array_values(array_filter($result['findings'], function (array $finding) use ($minRank, $ignored, $severityRank) {
@@ -109,7 +117,7 @@ class ReviewPullRequestJob implements ShouldBeUnique, ShouldQueue
                         return true;
                     }));
 
-                    $event = $settings->review_event ?: 'COMMENT';
+                    $event = $settings->review_event?->value ?: 'COMMENT';
                     $maxInline = (int) ($settings->max_inline_comments ?? 10);
 
                     $guide = $result['review'];
@@ -144,7 +152,7 @@ class ReviewPullRequestJob implements ShouldBeUnique, ShouldQueue
                         + (($result['tokens_out'] / 1000) * (float) config('reviewraven.costs.output_per_1k', 0.008)));
 
                     $run->update([
-                        'status' => 'completed',
+                        'status' => ReviewRunStatus::Completed,
                         'tokens_in' => $result['tokens_in'],
                         'tokens_out' => $result['tokens_out'],
                         'cost_estimate' => $cost,
@@ -154,7 +162,7 @@ class ReviewPullRequestJob implements ShouldBeUnique, ShouldQueue
 
                     $pullRequest->update([
                         'last_reviewed_sha' => $pullRequest->head_sha,
-                        'review_status' => 'reviewed',
+                        'review_status' => PullRequestReviewStatus::Reviewed,
                         'github_review_id' => $pullRequest->github_review_id ?: ($review['id'] ?? null),
                     ]);
 
@@ -162,7 +170,7 @@ class ReviewPullRequestJob implements ShouldBeUnique, ShouldQueue
                 } catch (Throwable $e) {
                     $lastError = $e->getMessage();
                     $run->update([
-                        'status' => 'failed',
+                        'status' => ReviewRunStatus::Failed,
                         'error' => $lastError,
                         'finished_at' => now(),
                     ]);
@@ -173,7 +181,7 @@ class ReviewPullRequestJob implements ShouldBeUnique, ShouldQueue
                 }
             }
 
-            $pullRequest->update(['review_status' => 'failed']);
+            $pullRequest->update(['review_status' => PullRequestReviewStatus::Failed]);
             throw new \RuntimeException($lastError ?: 'All AI providers failed');
         } finally {
             $lock->release();
@@ -190,15 +198,15 @@ class ReviewPullRequestJob implements ShouldBeUnique, ShouldQueue
             $fresh = PullRequest::query()->whereKey($pullRequest->getKey())->lockForUpdate()->firstOrFail();
 
             $fresh->reviewRuns()
-                ->where('status', 'running')
+                ->where('status', ReviewRunStatus::Running)
                 ->where('started_at', '<', now()->subSeconds($this->timeout + 60))
-                ->update(['status' => 'failed', 'error' => 'Stale run reclaimed', 'finished_at' => now()]);
+                ->update(['status' => ReviewRunStatus::Failed, 'error' => 'Stale run reclaimed', 'finished_at' => now()]);
 
-            if ($fresh->reviewRuns()->where('status', 'running')->exists()) {
+            if ($fresh->reviewRuns()->where('status', ReviewRunStatus::Running)->exists()) {
                 return null;
             }
 
-            $fresh->update(['review_status' => 'running']);
+            $fresh->update(['review_status' => PullRequestReviewStatus::Running]);
 
             return $fresh;
         });
@@ -207,9 +215,9 @@ class ReviewPullRequestJob implements ShouldBeUnique, ShouldQueue
     public function failed(Throwable $exception): void
     {
         $pullRequest = PullRequest::find($this->pullRequestId);
-        $pullRequest?->update(['review_status' => 'failed']);
+        $pullRequest?->update(['review_status' => PullRequestReviewStatus::Failed]);
         ReviewRun::where('pull_request_id', $this->pullRequestId)
-            ->where('status', 'running')
-            ->update(['status' => 'failed', 'error' => $exception->getMessage(), 'finished_at' => now()]);
+            ->where('status', ReviewRunStatus::Running)
+            ->update(['status' => ReviewRunStatus::Failed, 'error' => $exception->getMessage(), 'finished_at' => now()]);
     }
 }
