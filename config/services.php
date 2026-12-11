@@ -35,4 +35,10 @@ return [
         ],
     ],
 
+    'github' => [
+        'base_url' => env('GITHUB_BASE_URL', 'https://api.github.com'),
+        'web_url' => env('GITHUB_WEB_URL', 'https://github.com'),
+        'api_version' => env('GITHUB_API_VERSION', '2022-11-28'),
+    ],
+
 ];
