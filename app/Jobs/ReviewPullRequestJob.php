@@ -34,18 +34,18 @@ class ReviewPullRequestJob implements ShouldBeUnique, ShouldQueue
 
     public function uniqueId(): string
     {
-        return $this->pullRequestId.':'.($this->force ? 'force' : 'normal');
+        return (string) $this->pullRequestId;
     }
 
     public function handle(AiReviewService $ai, ReviewPublisher $publisher): void
     {
         $pullRequest = PullRequest::with(['repository.githubConnection', 'repository.aiProvider'])->findOrFail($this->pullRequestId);
         $repository = $pullRequest->repository;
-        $connection = $repository->githubConnection;
 
         if (! $repository || ! $repository->is_active) {
             return;
         }
+        $connection = $repository->githubConnection;
         if ($repository->paused_until && $repository->paused_until->isFuture()) {
             return;
         }

@@ -32,7 +32,7 @@ class GitHubCommentService
                 }
             }
             $page++;
-        } while (count($batch) === 100 && $page <= 5);
+        } while (count($batch) === 100);
 
         return $comments;
     }
@@ -54,6 +54,26 @@ class GitHubCommentService
         $response->throw();
 
         return $response->json() ?: [];
+    }
+
+    /**
+     * @return string|null permission level (read|write|maintain|admin) or null on failure
+     */
+    public function collaboratorPermission(string $owner, string $repo, string $username): ?string
+    {
+        try {
+            $response = Http::withToken($this->token)
+                ->timeout(10)
+                ->withHeaders(['Accept' => 'application/vnd.github+json'])
+                ->get("https://api.github.com/repos/{$owner}/{$repo}/collaborators/{$username}/permission");
+            if (! $response->successful()) {
+                return null;
+            }
+
+            return (string) ($response->json('permission') ?? '');
+        } catch (\Throwable $e) {
+            return null;
+        }
     }
 
     public function addEyesReaction(string $owner, string $repo, int|string $commentId): void

@@ -130,6 +130,8 @@ class PollRepositoryJob implements ShouldBeUnique, ShouldQueue
                 );
             }
 
+            $settings = $connection?->user ? AgentSetting::where('user_id', $connection->user->id)->first() : null;
+
             foreach ($response->json() as $pr) {
                 $number = $pr['number'];
                 $headSha = $pr['head']['sha'] ?? null;
@@ -142,7 +144,6 @@ class PollRepositoryJob implements ShouldBeUnique, ShouldQueue
                 // Deduplication lives in ReviewPullRequestJob (ShouldBeUnique +
                 // atomic claim), so dispatching here can never double-run it.
                 if (! $isDraft && $headSha && $pullRequest && $pullRequest->last_reviewed_sha !== $headSha && class_exists(ReviewPullRequestJob::class)) {
-                    $settings = $connection?->user ? AgentSetting::where('user_id', $connection->user->id)->first() : null;
                     if ($repository->shouldAutoReviewOnUpdate($settings)) {
                         ReviewPullRequestJob::dispatch($pullRequest->id)->onQueue('reviews');
                     }

@@ -19,8 +19,8 @@ class CommandStateService
     public function markProcessed(int $pullRequestId, string $githubCommentId): PrCommandState
     {
         return PrCommandState::updateOrCreate(
-            ['github_comment_id' => $githubCommentId],
-            ['pull_request_id' => $pullRequestId, 'last_seen' => Carbon::now()],
+            ['pull_request_id' => $pullRequestId, 'github_comment_id' => $githubCommentId],
+            ['last_seen' => Carbon::now()],
         );
     }
 

@@ -16,14 +16,15 @@ use App\Services\GitHub\GitHubFileService;
 use Illuminate\Contracts\Queue\ShouldBeUnique;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
+use Illuminate\Support\Facades\Cache;
 
 class PollPrCommandsJob implements ShouldBeUnique, ShouldQueue
 {
     use Queueable;
 
-    public int $tries = 3;
+    public int $tries = 1;
 
-    public int $timeout = 120;
+    public int $timeout = 600;
 
     public function __construct(public int $repositoryId) {}
 
@@ -66,7 +67,7 @@ class PollPrCommandsJob implements ShouldBeUnique, ShouldQueue
                     $repository->update(['paused_until' => now()->addMinutes(10), 'last_error' => 'Rate limited']);
                 }
 
-                continue;
+                return;
             }
             foreach ($comments as $comment) {
                 $commentId = (string) ($comment['id'] ?? '');
@@ -86,6 +87,48 @@ class PollPrCommandsJob implements ShouldBeUnique, ShouldQueue
 
                 $parsed = $parser->parse((string) ($comment['body'] ?? ''));
                 if ($parsed === null) {
+                    $state->markProcessed($pr->id, $commentId);
+
+                    continue;
+                }
+
+                $assoc = (string) ($comment['author_association'] ?? '');
+                if (! in_array($assoc, ['OWNER', 'MEMBER', 'COLLABORATOR'], true)) {
+                    $state->markProcessed($pr->id, $commentId);
+
+                    continue;
+                }
+
+                if ($assoc === 'OWNER') {
+                    $perm = 'admin';
+                } else {
+                    $perm = Cache::remember(
+                        "collab_perm:{$owner}:{$repo}:{$author}",
+                        300,
+                        fn () => $commentService->collaboratorPermission($owner, $repo, $author)
+                    );
+                }
+                if (! in_array($perm, ['write', 'maintain', 'admin'], true)) {
+                    $state->markProcessed($pr->id, $commentId);
+
+                    continue;
+                }
+
+                if (! isset($settingsCache)) {
+                    $settingsCache = null;
+                    $pr->loadMissing('repository.githubConnection');
+                    $connection = $pr->repository->githubConnection;
+                    $user = $connection?->user;
+                    $settingsCache = $user ? AgentSetting::firstOrNew(['user_id' => $user->id], ReviewRavenPrompt::agentDefaults()) : null;
+                }
+                $allowed = ($settingsCache !== null ? $settingsCache->allowed_command_users : null) ?? [];
+                if (is_string($allowed)) {
+                    $allowed = array_filter(array_map('trim', preg_split('/[,\n\r]+/', $allowed) ?: []));
+                }
+                $allowed = array_map(fn ($v) => strtolower(ltrim(trim((string) $v), '@')), $allowed);
+                $allowed = array_values(array_filter($allowed));
+                if ($allowed !== [] && ! in_array(strtolower(ltrim($author, '@')), $allowed, true)) {
+                    \Log::info('PollPrCommandsJob: command ignored (not allowlisted)', ['author' => $author]);
                     $state->markProcessed($pr->id, $commentId);
 
                     continue;
@@ -121,7 +164,7 @@ class PollPrCommandsJob implements ShouldBeUnique, ShouldQueue
                                 $repository->update(['paused_until' => now()->addMinutes(10), 'last_error' => 'Rate limited']);
                             }
 
-                            continue 2;
+                            return;
                         }
                         $thread = '';
                         foreach ($threadComments as $c) {

@@ -22,6 +22,7 @@ class AgentSettingFactory extends Factory
             'review_event' => 'COMMENT',
             'language' => 'en',
             'auto_review' => true,
+            'allowed_command_users' => null,
         ];
     }
 }

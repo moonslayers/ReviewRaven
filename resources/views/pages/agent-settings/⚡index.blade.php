@@ -15,6 +15,7 @@ new #[Title('Agent Settings')] class extends Component {
     public string $review_event = 'COMMENT';
     public string $language = 'en';
     public bool $auto_review = true;
+    public string $allowed_command_users = '';
 
     public function mount(): void
     {
@@ -26,6 +27,12 @@ new #[Title('Agent Settings')] class extends Component {
         $this->review_event = $s->review_event ?? 'COMMENT';
         $this->language = $s->language ?? 'en';
         $this->auto_review = (bool) ($s->auto_review ?? true);
+        $allowed = $s->allowed_command_users;
+        if (is_array($allowed)) {
+            $this->allowed_command_users = implode("\n", $allowed);
+        } elseif (is_string($allowed)) {
+            $this->allowed_command_users = $allowed;
+        }
     }
 
     public function save(): void
@@ -38,9 +45,15 @@ new #[Title('Agent Settings')] class extends Component {
             'review_event' => 'required|in:COMMENT,REQUEST_CHANGES',
             'language' => 'required|string|max:10',
             'auto_review' => 'boolean',
+            'allowed_command_users' => 'nullable|string',
         ]);
 
         $paths = array_values(array_filter(array_map('trim', explode("\n", $validated['ignored_paths'] ?? ''))));
+
+        $allowed = array_values(array_filter(array_map(
+            fn ($v) => strtolower(ltrim(trim((string) $v), '@')),
+            preg_split('/[,\n\r]+/', (string) ($validated['allowed_command_users'] ?? '')) ?: []
+        )));
 
         AgentSetting::updateOrCreate(
             ['user_id' => Auth::id()],
@@ -52,6 +65,7 @@ new #[Title('Agent Settings')] class extends Component {
                 'review_event' => $validated['review_event'],
                 'language' => $validated['language'],
                 'auto_review' => (bool) $validated['auto_review'],
+                'allowed_command_users' => $allowed,
             ]
         );
 
@@ -106,6 +120,13 @@ new #[Title('Agent Settings')] class extends Component {
                         :description="__('One path per line. Files matching these paths are skipped during review.')"
                         rows="4"
                         placeholder="vendor/&#10;node_modules/"
+                    />
+                    <flux:textarea
+                        wire:model="allowed_command_users"
+                        :label="__('Allowed command users')"
+                        :description="__('Comma or one per line. Lowercased, @ optional. Empty = anyone with write access.')"
+                        rows="3"
+                        placeholder="octocat&#10;another-user"
                     />
                 </div>
             </x-ui.section>

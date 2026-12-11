@@ -12,7 +12,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property array<int, string>|null $ignored_paths
  * @property bool $auto_review
  */
-#[Fillable(['user_id', 'instructions', 'extra_instructions', 'min_severity', 'max_inline_comments', 'ignored_paths', 'review_event', 'language', 'auto_review'])]
+#[Fillable(['user_id', 'instructions', 'extra_instructions', 'min_severity', 'max_inline_comments', 'ignored_paths', 'review_event', 'language', 'auto_review', 'allowed_command_users'])]
 class AgentSetting extends Model
 {
     /** @use HasFactory<AgentSettingFactory> */
@@ -30,6 +30,7 @@ class AgentSetting extends Model
         return [
             'ignored_paths' => 'array',
             'auto_review' => 'boolean',
+            'allowed_command_users' => 'array',
         ];
     }
 
