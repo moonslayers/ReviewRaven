@@ -18,5 +18,6 @@ class DevServiceProvider extends ServiceProvider
 
         DevCommands::artisan('serve --port=8021', 'server');
         DevCommands::artisan('schedule:work', 'schedule');
+        DevCommands::artisan('queue:work --queue=polling,reviews,default --tries=1 --timeout=0', 'queue');
     }
 }
