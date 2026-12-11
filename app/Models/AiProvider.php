@@ -13,6 +13,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 
 /**
  * @property array<string, string>|null $extra_headers
+ * @property AiProviderType $type
  */
 #[Fillable(['user_id', 'name', 'type', 'base_url', 'api_key', 'model', 'extra_headers', 'priority', 'is_active'])]
 #[Hidden(['api_key'])]

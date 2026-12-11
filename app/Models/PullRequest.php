@@ -11,6 +11,10 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
+/**
+ * @property PullRequestReviewStatus $review_status
+ * @property PullRequestState $state
+ */
 #[Fillable(['repository_id', 'number', 'head_sha', 'last_reviewed_sha', 'state', 'is_draft', 'last_seen_at', 'review_status', 'github_review_id', 'review_version'])]
 class PullRequest extends Model
 {

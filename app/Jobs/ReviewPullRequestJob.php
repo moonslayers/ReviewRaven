@@ -101,7 +101,7 @@ class ReviewPullRequestJob implements ShouldBeUnique, ShouldBeUniqueUntilProcess
                     $result = $ai->review($pullRequest, $settings, $provider, $github);
 
                     $severityRank = ['info' => 1, 'warning' => 2, 'error' => 3];
-                    $minRank = $severityRank[$settings->min_severity?->value ?? 'info'] ?? 1;
+                    $minRank = $severityRank[$settings->min_severity->value];
                     $ignored = $settings->ignored_paths ?? [];
 
                     $findings = array_values(array_filter($result['findings'], function (array $finding) use ($minRank, $ignored, $severityRank) {
@@ -118,7 +118,7 @@ class ReviewPullRequestJob implements ShouldBeUnique, ShouldBeUniqueUntilProcess
                         return true;
                     }));
 
-                    $event = $settings->review_event?->value ?: 'COMMENT';
+                    $event = $settings->review_event->value;
                     $maxInline = (int) ($settings->max_inline_comments ?? 10);
 
                     $guide = $result['review'];

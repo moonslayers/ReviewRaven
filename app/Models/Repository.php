@@ -4,6 +4,7 @@ namespace App\Models;
 
 use Database\Factories\RepositoryFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -60,10 +61,14 @@ class Repository extends Model
         return $this->hasMany(PullRequest::class);
     }
 
-    public function scopePollable($query)
+    /**
+     * @param  Builder<Repository>  $query
+     * @return Builder<Repository>
+     */
+    public function scopePollable(Builder $query): Builder
     {
         return $query->where('is_active', true)
-            ->where(function ($q) {
+            ->where(function (Builder $q): void {
                 $q->whereNull('paused_until')->orWhere('paused_until', '<=', now());
             });
     }
