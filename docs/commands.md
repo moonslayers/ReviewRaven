@@ -24,11 +24,18 @@ ReviewRaven polls PR comments every minute and reacts to slash commands posted a
 - Only comments whose first line matches a known command are processed.
 - Bot-authored comments are ignored.
 
+## Allowed command users
+
+- `allowed_command_users` in Agent Settings (json array of GitHub logins, lowercased, no @).
+- Empty/null = anyone with write access (OWNER/MEMBER/COLLABORATOR).
+- Example: `["octocat", "another-user"]`.
+
 ## Permissions
 
 - Commands are processed for PRs in repositories connected by the authenticated user.
 - Collaborators with write access to the connected repository can post commands; open/public PRs from forks are supported when the repository owner matches the connected account.
 - GitHub token from the repository's connection is used for API calls.
+- Enforcement: author_association must be OWNER/MEMBER/COLLABORATOR and collaborator permission must be write/maintain/admin (verified via GitHub API, cached 5 min). Empty allowlist = anyone with write access. Unauthorized comments are silently marked processed (no reaction/reply/cost).
 
 ## Inherited / Override
 
