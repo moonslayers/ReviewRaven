@@ -173,7 +173,7 @@ PROMPT;
 
         return $system."\n\n## Runtime settings\n"
             ."- Language: {$settings->language}\n"
-            ."- Minimum severity: {$settings->min_severity}\n"
+            ."- Minimum severity: {$settings->min_severity->value}\n"
             .'- Maximum findings: '.self::MAX_FINDINGS."\n"
             .'- Use the `read_file` tool only when the diff is insufficient, maximum 10 files.';
     }

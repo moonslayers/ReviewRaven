@@ -2,16 +2,19 @@
 
 namespace App\Services\AI;
 
+use App\Enums\ReviewCommentStatus;
 use App\Models\AgentSetting;
 use App\Models\AiProvider;
 use App\Models\PullRequest;
 use App\Models\ReviewComment;
+use App\Services\AI\Concerns\ChatsWithAi;
 use App\Services\GitHub\GitHubFileService;
 use Illuminate\Support\Collection;
-use Illuminate\Support\Facades\Http;
 
 class AiReviewService
 {
+    use ChatsWithAi;
+
     /**
      * @return Collection<int, AiProvider>
      */
@@ -63,7 +66,7 @@ class AiReviewService
 
         $previous = ReviewComment::query()
             ->where('pull_request_id', $pullRequest->id)
-            ->where('status', 'active')
+            ->where('status', ReviewCommentStatus::Active)
             ->orderBy('id')
             ->limit((int) config('reviewraven.context_max_previous_findings', 50))
             ->get(['cause_hash', 'title', 'path', 'line', 'status'])
@@ -72,7 +75,7 @@ class AiReviewService
                 'title' => $comment->title,
                 'path' => (string) $comment->path,
                 'line' => (int) $comment->line,
-                'status' => (string) $comment->status,
+                'status' => (string) ($comment->status instanceof \BackedEnum ? $comment->status->value : $comment->status),
             ])
             ->all();
 
@@ -116,7 +119,7 @@ class AiReviewService
                 ],
             ], $deadline);
 
-            if ($provider->type === 'anthropic_compatible') {
+            if (($provider->type instanceof \BackedEnum ? $provider->type->value : (string) $provider->type) === 'anthropic_compatible') {
                 $content = is_array($response['content'] ?? null) ? $response['content'] : [];
                 $toolUses = array_values(array_filter($content, fn ($b) => ($b['type'] ?? '') === 'tool_use'));
                 if ($toolUses === []) {
@@ -164,64 +167,6 @@ class AiReviewService
     }
 
     /**
-     * @param  array<int, array<string, mixed>>  $messages
-     * @param  array<string, array<string, mixed>>  $tools
-     * @return array<string, mixed>
-     */
-    private function chat(AiProvider $provider, array $messages, array $tools, ?\DateTimeInterface $deadline = null): array
-    {
-        $base = rtrim($provider->base_url, '/');
-        $headers = array_merge(['Content-Type' => 'application/json'], $provider->extra_headers ?? []);
-        $timeout = $this->timeoutFor($deadline);
-
-        if ($provider->type === 'anthropic_compatible') {
-            $anthropicTools = [];
-            foreach ($tools as $tool) {
-                $anthropicTools[] = [
-                    'name' => $tool['name'],
-                    'description' => $tool['description'],
-                    'input_schema' => $tool['parameters'],
-                ];
-            }
-            $response = Http::withToken($provider->api_key)
-                ->timeout($timeout)
-                ->withHeaders(array_merge($headers, ['anthropic-version' => '2023-06-01']))
-                ->post("{$base}/messages", [
-                    'model' => $provider->model,
-                    'max_tokens' => 4096,
-                    'system' => collect($messages)->firstWhere('role', 'system')['content'] ?? '',
-                    'messages' => array_values(array_filter($messages, fn ($m) => $m['role'] !== 'system')),
-                    'tools' => $anthropicTools,
-                ]);
-            $response->throw();
-
-            $data = $response->json();
-
-            return is_array($data) ? $data : [];
-        }
-
-        $openaiTools = [];
-        foreach ($tools as $tool) {
-            $openaiTools[] = ['type' => 'function', 'function' => $tool];
-        }
-
-        $response = Http::withToken($provider->api_key)
-            ->timeout($timeout)
-            ->withHeaders($headers)
-            ->post("{$base}/chat/completions", [
-                'model' => $provider->model,
-                'messages' => $messages,
-                'tools' => $openaiTools,
-                'tool_choice' => 'auto',
-            ]);
-        $response->throw();
-
-        $data = $response->json();
-
-        return is_array($data) ? $data : [];
-    }
-
-    /**
      * Keep a diff inside the configured character budget without splitting it
      * into an unbounded prompt.
      */
@@ -232,24 +177,6 @@ class AiReviewService
         }
 
         return mb_substr($diff, 0, $limit)."\n… (diff truncated to {$limit} characters)";
-    }
-
-    /**
-     * Keep every HTTP call inside the overall review deadline so the worker
-     * timeout can never kill a request mid-spend.
-     */
-    private function timeoutFor(?\DateTimeInterface $deadline): int
-    {
-        if ($deadline === null) {
-            return 60;
-        }
-
-        $remaining = $deadline->getTimestamp() - now()->getTimestamp();
-        if ($remaining <= 0) {
-            throw new \RuntimeException('AI review deadline exceeded');
-        }
-
-        return max(1, min((int) config('reviewraven.ai_call_timeout', 300), $remaining));
     }
 
     /**
