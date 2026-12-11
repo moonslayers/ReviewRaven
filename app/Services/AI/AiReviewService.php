@@ -9,11 +9,18 @@ use App\Models\PullRequest;
 use App\Models\ReviewComment;
 use App\Services\AI\Concerns\ChatsWithAi;
 use App\Services\GitHub\GitHubFileService;
+use App\Services\Reviews\ReviewMarkdownRenderer;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Log;
 
 class AiReviewService
 {
     use ChatsWithAi;
+
+    public function __construct(
+        private ContextCompactor $compactor,
+        private ReviewMarkdownRenderer $renderer,
+    ) {}
 
     /**
      * @return Collection<int, AiProvider>
@@ -51,7 +58,7 @@ class AiReviewService
         if ($full === null || trim($full) === '') {
             $full = $github->getPullRequestDiff($owner, $repo, $pullRequest->number);
         }
-        $full = $this->limitContext($full, (int) config('reviewraven.context_max_full_diff_chars', 150000));
+        $full = (string) $full;
 
         $incremental = '';
         $hasIncremental = false;
@@ -83,13 +90,49 @@ class AiReviewService
     }
 
     /**
-     * @return array{summary: string, findings: array<int, array<string, mixed>>, review: array<string, mixed>, tokens_in: int, tokens_out: int, model: mixed}
+     * @return array{summary: string, findings: array<int, array<string, mixed>>, review: array<string, mixed>, tokens_in: int, tokens_out: int, model: mixed, meta?: array<string, mixed>}
      */
     public function review(PullRequest $pullRequest, AgentSetting $settings, AiProvider $provider, GitHubFileService $github): array
     {
+        $deadline = $this->newDeadline();
+        $context = $this->buildContext($pullRequest, $github);
+        $budget = (int) config('reviewraven.context_max_full_diff_chars', 150000);
+
+        if ($budget > 0 && mb_strlen($context->fullDiff) > $budget) {
+            Log::warning('Context budget exceeded; switching to chunked review', [
+                'pull_request_id' => $pullRequest->id,
+                'provider_id' => $provider->id,
+                'diff_chars' => mb_strlen($context->fullDiff),
+                'budget' => $budget,
+            ]);
+
+            return $this->reviewChunked($pullRequest, $settings, $provider, $github, $context, $deadline);
+        }
+
+        try {
+            return $this->reviewWithContext($pullRequest, $settings, $provider, $github, $context, $deadline);
+        } catch (\Throwable $e) {
+            if (! $this->isContextOverflow($e)) {
+                throw $e;
+            }
+
+            Log::warning('Context overflow after compaction; falling back to chunked review', [
+                'pull_request_id' => $pullRequest->id,
+                'provider_id' => $provider->id,
+            ]);
+
+            return $this->reviewChunked($pullRequest, $settings, $provider, $github, $context, $deadline);
+        }
+    }
+
+    /**
+     * @return array{summary: string, findings: array<int, array<string, mixed>>, review: array<string, mixed>, tokens_in: int, tokens_out: int, model: mixed}
+     */
+    public function reviewWithContext(PullRequest $pullRequest, AgentSetting $settings, AiProvider $provider, GitHubFileService $github, ?ReviewContext $contextOverride = null, ?\DateTimeInterface $deadline = null): array
+    {
         $repository = $pullRequest->repository;
         [$owner, $repo] = explode('/', $repository->full_name, 2);
-        $context = $this->buildContext($pullRequest, $github);
+        $context = $contextOverride ?? $this->buildContext($pullRequest, $github);
 
         $system = ReviewRavenPrompt::system($settings);
 
@@ -100,10 +143,17 @@ class AiReviewService
 
         $toolReads = 0;
         $maxReads = (int) config('reviewraven.max_tool_reads', 10);
-        $deadline = now()->addSeconds((int) config('reviewraven.ai_deadline_seconds', 540));
+        $deadline ??= $this->newDeadline();
 
-        for ($i = 0; $i < 8; $i++) {
-            $response = $this->chat($provider, $messages, [
+        $compacted = false;
+
+        $maxIterations = 8;
+        for ($i = 0; $i < $maxIterations; $i++) {
+            if ($this->deadlineReached($deadline)) {
+                throw new \RuntimeException('AI deadline exceeded');
+            }
+
+            $tools = $i === $maxIterations - 1 ? [] : [
                 'read_file' => [
                     'name' => 'read_file',
                     'description' => 'Read a file from the PR head branch',
@@ -117,12 +167,32 @@ class AiReviewService
                         'required' => ['path'],
                     ],
                 ],
-            ], $deadline);
+            ];
+
+            try {
+                $response = $this->chat($provider, $messages, $tools, $deadline);
+            } catch (\Throwable $e) {
+                if (! $compacted && $this->isContextOverflow($e)) {
+                    $compacted = true;
+                    Log::info('Context compaction applied during review', [
+                        'pull_request_id' => $pullRequest->id,
+                        'provider_id' => $provider->id,
+                    ]);
+                    $summary = $this->compactor->summarize($provider, $messages, $deadline);
+                    $messages = $this->compactionMessages($messages, $summary, $system);
+
+                    $i--;
+
+                    continue;
+                }
+
+                throw $e;
+            }
 
             if (($provider->type instanceof \BackedEnum ? $provider->type->value : (string) $provider->type) === 'anthropic_compatible') {
                 $content = is_array($response['content'] ?? null) ? $response['content'] : [];
                 $toolUses = array_values(array_filter($content, fn ($b) => ($b['type'] ?? '') === 'tool_use'));
-                if ($toolUses === []) {
+                if ($toolUses === [] || $tools === []) {
                     $text = collect($content)->firstWhere('type', 'text')['text'] ?? '';
 
                     return $this->parseResult($text, $response);
@@ -143,7 +213,7 @@ class AiReviewService
             } else {
                 $choice = $response['choices'][0]['message'] ?? [];
                 $toolCalls = $choice['tool_calls'] ?? [];
-                if ($toolCalls === []) {
+                if ($toolCalls === [] || $tools === []) {
                     return $this->parseResult($choice['content'] ?? '', $response);
                 }
                 $messages[] = $choice;
@@ -167,6 +237,337 @@ class AiReviewService
     }
 
     /**
+     * Chunked fallback: split the PR diff by file and review each chunk.
+     *
+     * @return array{summary: string, findings: array<int, array<string, mixed>>, review: array<string, mixed>, tokens_in: int, tokens_out: int, model: mixed, meta: array<string, mixed>}
+     */
+    public function reviewChunked(PullRequest $pullRequest, AgentSetting $settings, AiProvider $provider, GitHubFileService $github, ?ReviewContext $contextOverride = null, ?\DateTimeInterface $deadline = null): array
+    {
+        $deadline ??= $this->newDeadline();
+        $context = $contextOverride ?? $this->buildContext($pullRequest, $github);
+        $chunks = $this->splitDiff($context->fullDiff, $this->chunkBudget());
+        Log::info('Chunked review started', [
+            'pull_request_id' => $pullRequest->id,
+            'provider_id' => $provider->id,
+            'chunks' => count($chunks) ?: 1,
+        ]);
+        if ($chunks === []) {
+            $chunks = [$context->fullDiff];
+        }
+
+        $maxChunks = (int) config('reviewraven.context_max_chunks', 25);
+        $maxChars = (int) config('reviewraven.context_max_total_chars', 400000);
+        $total = count($chunks);
+        $processedChars = 0;
+        $allFindings = [];
+        $summaries = [];
+        $tokensIn = 0;
+        $tokensOut = 0;
+        $model = null;
+        $review = [];
+        $succeeded = 0;
+        $lastError = null;
+        $partial = false;
+        $partialReason = null;
+
+        foreach ($chunks as $index => $chunk) {
+            if ($this->deadlineReached($deadline)) {
+                $partial = true;
+                $partialReason = 'deadline';
+                break;
+            }
+            if ($maxChunks > 0 && $index >= $maxChunks) {
+                $partial = true;
+                $partialReason = 'max_chunks';
+                break;
+            }
+            if ($maxChars > 0 && $processedChars >= $maxChars) {
+                $partial = true;
+                $partialReason = 'max_chars';
+                break;
+            }
+            $processedChars += mb_strlen($chunk);
+
+            $ctx = new ReviewContext($chunk, $context->incrementalDiff, $context->previousFindings, $context->baseRef, $context->headSha, $context->hasIncremental);
+            Log::info('Chunk review started', [
+                'pull_request_id' => $pullRequest->id,
+                'provider_id' => $provider->id,
+                'chunk' => $index + 1,
+                'chunks' => $total,
+                'chars' => mb_strlen($chunk),
+            ]);
+            try {
+                $result = $this->reviewWithContext($pullRequest, $settings, $provider, $github, $ctx, $deadline);
+            } catch (\Throwable $e) {
+                $lastError = $e;
+                Log::warning('Chunk review failed; continuing with the remaining chunks', [
+                    'pull_request_id' => $pullRequest->id,
+                    'provider_id' => $provider->id,
+                    'chunk' => $index + 1,
+                    'chunks' => $total,
+                    'overflow' => $this->isContextOverflow($e),
+                    'error' => $e->getMessage(),
+                ]);
+
+                continue;
+            }
+            $succeeded++;
+            Log::info('Chunk review completed', [
+                'pull_request_id' => $pullRequest->id,
+                'provider_id' => $provider->id,
+                'chunk' => $index + 1,
+                'chunks' => $total,
+                'tokens_in' => $result['tokens_in'],
+                'tokens_out' => $result['tokens_out'],
+            ]);
+            $summaries[] = $result['summary'];
+            foreach ($result['findings'] as $finding) {
+                $allFindings[] = $finding;
+            }
+            $tokensIn += $result['tokens_in'];
+            $tokensOut += $result['tokens_out'];
+            $model = $result['model'] ?? $model;
+            if ($review === []) {
+                $review = $result['review'];
+            }
+        }
+
+        if ($succeeded === 0) {
+            $message = 'All chunked reviews failed: '.($lastError?->getMessage() ?? 'unknown error');
+            if ($lastError !== null && $this->isContextOverflow($lastError)) {
+                throw new \RuntimeException('CONTEXT_OVERFLOW after chunking: '.$message, 0, $lastError);
+            }
+
+            throw new \RuntimeException($message, 0, $lastError);
+        }
+
+        $deduped = $this->dedupeFindings($allFindings);
+
+        return [
+            'summary' => implode("\n\n", array_filter($summaries)),
+            'findings' => $deduped,
+            'review' => $review,
+            'tokens_in' => $tokensIn,
+            'tokens_out' => $tokensOut,
+            'model' => $model,
+            'meta' => [
+                'chunked' => true,
+                'chunks' => $total,
+                'completed_chunks' => $succeeded,
+                'partial' => $partial,
+                'partial_reason' => $partialReason,
+            ],
+        ];
+    }
+
+    private function chunkBudget(): int
+    {
+        $budget = (int) config('reviewraven.context_chunk_max_chars', 0);
+        if ($budget > 0) {
+            return $budget;
+        }
+
+        return (int) config('reviewraven.context_max_full_diff_chars', 150000);
+    }
+
+    /**
+     * Group whole files into chunks up to the budget and split a single file
+     * that exceeds it by hunks/lines, so one giant file cannot produce an
+     * unbounded prompt.
+     *
+     * @return array<int, string>
+     */
+    private function splitDiff(string $diff, int $budget): array
+    {
+        $files = $this->splitDiffByFile($diff);
+        if ($budget <= 0) {
+            return $files;
+        }
+
+        $chunks = [];
+        $current = '';
+        foreach ($files as $file) {
+            if (mb_strlen($file) > $budget) {
+                if ($current !== '') {
+                    $chunks[] = $current;
+                    $current = '';
+                }
+                foreach ($this->splitOversizedFile($file, $budget) as $piece) {
+                    $chunks[] = $piece;
+                }
+
+                continue;
+            }
+
+            if ($current !== '' && mb_strlen($current) + mb_strlen($file) > $budget) {
+                $chunks[] = $current;
+                $current = '';
+            }
+            $current .= $file;
+        }
+
+        if ($current !== '') {
+            $chunks[] = $current;
+        }
+
+        return $chunks;
+    }
+
+    /**
+     * Split one oversized file, keeping its diff header on every piece.
+     *
+     * @return array<int, string>
+     */
+    private function splitOversizedFile(string $file, int $budget): array
+    {
+        $lines = preg_split('/(?<=\n)/', $file) ?: [$file];
+        $header = [];
+        $body = [];
+        $inBody = false;
+        foreach ($lines as $line) {
+            if (! $inBody && ! str_starts_with($line, '@@')) {
+                $header[] = $line;
+            } else {
+                $inBody = true;
+                $body[] = $line;
+            }
+        }
+
+        if ($body === []) {
+            return $this->sliceByChars($file, $budget);
+        }
+
+        $prefix = implode('', $header);
+        $prefixLength = mb_strlen($prefix);
+        if ($prefixLength >= $budget || $budget - $prefixLength < 128) {
+            return $this->sliceByChars($file, $budget);
+        }
+
+        $effective = $budget - $prefixLength;
+        $pieces = [];
+        $current = '';
+        foreach ($body as $line) {
+            while (mb_strlen($line) > $effective) {
+                $pieces[] = $prefix.$current.mb_substr($line, 0, $effective);
+                $current = '';
+                $line = mb_substr($line, $effective);
+            }
+            if ($current !== '' && mb_strlen($current) + mb_strlen($line) > $effective) {
+                $pieces[] = $prefix.$current;
+                $current = '';
+            }
+            $current .= $line;
+        }
+        if ($current !== '') {
+            $pieces[] = $prefix.$current;
+        }
+
+        return $pieces === [] ? [$file] : $pieces;
+    }
+
+    /**
+     * @return array<int, string>
+     */
+    private function sliceByChars(string $text, int $budget): array
+    {
+        $budget = max(1, $budget);
+        $pieces = [];
+        $length = mb_strlen($text);
+        for ($offset = 0; $offset < $length; $offset += $budget) {
+            $pieces[] = mb_substr($text, $offset, $budget);
+        }
+
+        return $pieces === [] ? [$text] : $pieces;
+    }
+
+    /**
+     * @return array<int, string>
+     */
+    private function splitDiffByFile(string $diff): array
+    {
+        $chunks = [];
+        $current = '';
+        foreach (preg_split('/(?=^diff --git )/m', $diff) ?: [] as $part) {
+            if (trim($part) === '') {
+                continue;
+            }
+            if (str_starts_with(trim($part), 'diff --git ')) {
+                if ($current !== '') {
+                    $chunks[] = $current;
+                }
+                $current = $part;
+            } else {
+                $current .= $part;
+            }
+        }
+        if ($current !== '') {
+            $chunks[] = $current;
+        }
+
+        return $chunks;
+    }
+
+    /**
+     * @param  array<int, array<string, mixed>>  $findings
+     * @return array<int, array<string, mixed>>
+     */
+    private function dedupeFindings(array $findings): array
+    {
+        $seen = [];
+        $unique = [];
+        foreach ($findings as $finding) {
+            $cause = $this->renderer->findingCause($finding);
+            if (isset($seen[$cause])) {
+                continue;
+            }
+            $seen[$cause] = true;
+            $unique[] = $finding;
+        }
+
+        return $unique;
+    }
+
+    private function newDeadline(): \DateTimeInterface
+    {
+        return now()->addSeconds((int) config('reviewraven.ai_deadline_seconds', 540));
+    }
+
+    private function deadlineReached(?\DateTimeInterface $deadline): bool
+    {
+        return $deadline !== null && $deadline->getTimestamp() <= now()->getTimestamp();
+    }
+
+    /**
+     * Rebuild the conversation after compaction: keep the summary and only the
+     * small trailing messages (tool results). The full diff is never re-injected.
+     *
+     * @param  array<int, array<string, mixed>>  $messages
+     * @return array<int, array<string, mixed>>
+     */
+    private function compactionMessages(array $messages, string $summary, string $system): array
+    {
+        $rebuilt = [
+            ['role' => 'system', 'content' => $system],
+            ['role' => 'user', 'content' => "## COMPACTION SUMMARY\n".$summary."\n\nContinue the review from where you left off. Do not restart from scratch."],
+        ];
+
+        $max = (int) config('reviewraven.context_compaction_tail_chars', 8000);
+        foreach (array_slice($messages, 2) as $message) {
+            if (($message['role'] ?? '') === 'system') {
+                continue;
+            }
+            $content = $message['content'] ?? '';
+            $size = is_string($content) ? mb_strlen($content) : mb_strlen((string) json_encode($content));
+            if ($size > $max) {
+                continue;
+            }
+            $rebuilt[] = $message;
+        }
+
+        return $rebuilt;
+    }
+
+    /**
      * Keep a diff inside the configured character budget without splitting it
      * into an unbounded prompt.
      */
@@ -180,15 +581,43 @@ class AiReviewService
     }
 
     /**
+     * Decode the first valid JSON object found in the model output, tolerating
+     * prose or code fences around it.
+     *
+     * @return array<string, mixed>|null
+     */
+    private function decodeJson(string $text): ?array
+    {
+        $text = trim($text);
+        if ($text === '') {
+            return null;
+        }
+
+        $data = json_decode($text, true);
+        if (is_array($data)) {
+            return $data;
+        }
+
+        $start = strpos($text, '{');
+        $end = strrpos($text, '}');
+        while ($start !== false && $end !== false && $end > $start) {
+            $data = json_decode(substr($text, $start, $end - $start + 1), true);
+            if (is_array($data)) {
+                return $data;
+            }
+            $end = strrpos(substr($text, 0, $end), '}');
+        }
+
+        return null;
+    }
+
+    /**
      * @param  array<string, mixed>  $response
      * @return array{summary: string, findings: array<int, array<string, mixed>>, review: array<string, mixed>, tokens_in: int, tokens_out: int, model: mixed}
      */
     private function parseResult(string $text, array $response): array
     {
-        if (preg_match('/\{.*\}/s', $text, $m)) {
-            $text = $m[0];
-        }
-        $data = json_decode($text, true);
+        $data = $this->decodeJson($text);
         if (! is_array($data)) {
             throw new \RuntimeException('Invalid LLM JSON response');
         }
