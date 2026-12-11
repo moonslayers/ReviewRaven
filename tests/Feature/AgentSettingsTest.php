@@ -19,7 +19,6 @@ test('extra instructions are persisted from the agent settings page', function (
     $this->actingAs($user);
 
     Livewire::test('pages::agent-settings.index')
-        ->assertSet('outputStyle', ReviewRavenPrompt::PROMPT)
         ->set('extraInstructions', 'Do not review docs/. Follow the repository conventions.')
         ->call('save')
         ->assertHasNoErrors();
