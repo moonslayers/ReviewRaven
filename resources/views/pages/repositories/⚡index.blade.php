@@ -162,7 +162,7 @@ new #[Title('Repositories')] class extends Component
             ->whereHas('githubConnection', fn ($query) => $query->where('user_id', Auth::id()))
             ->when($this->search !== '', fn ($query) => $query->where('full_name', 'like', '%'.$this->search.'%'))
             ->when($this->connectionFilter, fn ($query) => $query->where('github_connection_id', $this->connectionFilter))
-            ->when($this->statusFilter === 'active', fn ($query) => $query->where('is_active', true)->where(fn ($query) => $query->whereNull('paused_until')->orWhere('paused_until', '<=', now())))
+            ->when($this->statusFilter === 'active', fn ($query) => $query->pollable())
             ->when($this->statusFilter === 'inactive', fn ($query) => $query->where('is_active', false))
             ->when($this->statusFilter === 'paused', fn ($query) => $query->where('paused_until', '>', now()))
             ->when($this->statusFilter === 'error', fn ($query) => $query->whereNotNull('last_error'))
@@ -191,8 +191,7 @@ new #[Title('Repositories')] class extends Component
     {
         return Repository::query()
             ->whereHas('githubConnection', fn ($query) => $query->where('user_id', Auth::id()))
-            ->where('is_active', true)
-            ->where(fn ($query) => $query->whereNull('paused_until')->orWhere('paused_until', '<=', now()))
+            ->pollable()
             ->exists();
     }
 

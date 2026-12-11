@@ -45,7 +45,7 @@ new #[Title('Review History')] class extends Component
         $pr = PullRequest::with('repository.githubConnection')->findOrFail($pullRequestId);
         abort_unless($pr->repository?->githubConnection?->user_id === auth()->id(), 403);
         $this->authorize('update', $pr->repository->githubConnection);
-        $pr->update(['last_reviewed_sha' => null, 'review_status' => 'pending']);
+        $pr->update(['last_reviewed_sha' => null, 'review_status' => \App\Enums\PullRequestReviewStatus::Pending]);
         ReviewPullRequestJob::dispatch($pullRequestId);
         $this->awaitingRunSince = now()->timestamp;
         Flux::toast(variant: 'success', text: __('Re-run enqueued.'));
@@ -73,7 +73,7 @@ new #[Title('Review History')] class extends Component
             && now()->timestamp - $this->awaitingRunSince < 120;
 
         return $awaitingRun || ReviewRun::query()
-            ->whereIn('status', ['pending', 'running'])
+            ->whereIn('status', [\App\Enums\ReviewRunStatus::Pending, \App\Enums\ReviewRunStatus::Running])
             ->whereHas('pullRequest.repository.githubConnection', fn ($q) => $q->where('user_id', auth()->id()))
             ->when($this->repositoryFilter, fn ($q) => $q->whereHas('pullRequest', fn ($p) => $p->where('repository_id', $this->repositoryFilter)))
             ->exists();

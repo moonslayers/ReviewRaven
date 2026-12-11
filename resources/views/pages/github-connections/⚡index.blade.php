@@ -186,7 +186,7 @@ new #[Title('GitHub connections')] class extends Component
         return GithubConnection::query()
             ->where('user_id', Auth::id())
             ->whereHas('repositories', fn ($query) => $query->where('is_active', true)
-                ->where(fn ($query) => $query->whereNull('paused_until')->orWhere('paused_until', '<=', now())))
+                ->pollable())
             ->exists();
     }
 

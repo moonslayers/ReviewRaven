@@ -6,7 +6,7 @@
 ])
 
 @php
-    $normalized = strtolower((string) $status);
+    $normalized = strtolower((string) ($status instanceof \BackedEnum ? $status->value : $status));
 
     $color = match ($normalized) {
         'pending', 'queued' => 'amber',

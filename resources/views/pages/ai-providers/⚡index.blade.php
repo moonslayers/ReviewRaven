@@ -38,7 +38,7 @@ new #[Title('AI Providers')] class extends Component {
         $p = AiProvider::where('user_id', Auth::id())->findOrFail($id);
         $this->editingId = $p->id;
         $this->name = $p->name;
-        $this->type = $p->type;
+        $this->type = $p->type instanceof \BackedEnum ? $p->type->value : (string) $p->type;
         $this->base_url = $p->base_url;
         $this->api_key = '';
         $this->model = $p->model ?? '';
@@ -168,7 +168,7 @@ new #[Title('AI Providers')] class extends Component {
                                     </div>
                                     <flux:text size="sm" class="truncate">{{ $p->base_url }}</flux:text>
                                 </div>
-                                <flux:badge color="zinc" size="sm">{{ $p->type }}</flux:badge>
+                                <flux:badge color="zinc" size="sm">{{ $p->type instanceof \BackedEnum ? $p->type->value : $p->type }}</flux:badge>
                             </div>
 
                             <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-zinc-500 dark:text-zinc-400">

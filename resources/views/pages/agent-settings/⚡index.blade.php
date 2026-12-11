@@ -20,11 +20,12 @@ new #[Title('Agent Settings')] class extends Component {
     public function mount(): void
     {
         $s = AgentSetting::firstOrCreate(['user_id' => Auth::id()], ReviewRavenPrompt::agentDefaults());
+        $this->authorize('view', $s);
         $this->extraInstructions = $s->extra_instructions ?? '';
-        $this->min_severity = $s->min_severity ?? 'info';
+        $this->min_severity = $s->min_severity?->value ?? 'info';
         $this->max_inline_comments = $s->max_inline_comments ?? 10;
         $this->ignored_paths = is_array($s->ignored_paths) ? implode("\n", $s->ignored_paths) : '';
-        $this->review_event = $s->review_event ?? 'COMMENT';
+        $this->review_event = $s->review_event?->value ?? 'COMMENT';
         $this->language = $s->language ?? 'en';
         $this->auto_review = (bool) ($s->auto_review ?? true);
         $allowed = $s->allowed_command_users;
@@ -37,6 +38,7 @@ new #[Title('Agent Settings')] class extends Component {
 
     public function save(): void
     {
+        $this->authorize('update', AgentSetting::firstOrNew(['user_id' => Auth::id()]));
         $validated = $this->validate([
             'extraInstructions' => 'nullable|string',
             'min_severity' => 'required|in:info,warning,error',
