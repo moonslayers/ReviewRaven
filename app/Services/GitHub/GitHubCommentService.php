@@ -6,7 +6,12 @@ use Illuminate\Support\Facades\Http;
 
 class GitHubCommentService
 {
-    public function __construct(private string $token) {}
+    private GitHubClient $client;
+
+    public function __construct(private string $token)
+    {
+        $this->client = new GitHubClient($token);
+    }
 
     /**
      * @return array<int, array<string, mixed>>
@@ -23,7 +28,7 @@ class GitHubCommentService
             $response = Http::withToken($this->token)
                 ->timeout(30)->retry(2, 200)
                 ->withHeaders(['Accept' => 'application/vnd.github+json'])
-                ->get("https://api.github.com/repos/{$owner}/{$repo}/issues/{$number}/comments", $query);
+                ->get($this->client->baseUrl()."/repos/{$owner}/{$repo}/issues/{$number}/comments", $query);
             $response->throw();
             $batch = $response->json() ?: [];
             foreach ($batch as $comment) {
@@ -42,13 +47,13 @@ class GitHubCommentService
      */
     public function publishReply(string $owner, string $repo, int $number, string $body): array
     {
-        if (mb_strlen($body) > 60000) {
-            $body = mb_substr($body, 0, 60000)."\n\n… (truncated)";
+        if (mb_strlen($body) > (int) config('reviewraven.truncation_max_body_chars', 60000)) {
+            $body = mb_substr($body, 0, (int) config('reviewraven.truncation_max_body_chars', 60000))."\n\n… (truncated)";
         }
         $response = Http::withToken($this->token)
             ->timeout(30)->retry(2, 200)
             ->withHeaders(['Accept' => 'application/vnd.github+json'])
-            ->post("https://api.github.com/repos/{$owner}/{$repo}/issues/{$number}/comments", [
+            ->post($this->client->baseUrl()."/repos/{$owner}/{$repo}/issues/{$number}/comments", [
                 'body' => $body,
             ]);
         $response->throw();
@@ -65,7 +70,7 @@ class GitHubCommentService
             $response = Http::withToken($this->token)
                 ->timeout(10)
                 ->withHeaders(['Accept' => 'application/vnd.github+json'])
-                ->get("https://api.github.com/repos/{$owner}/{$repo}/collaborators/{$username}/permission");
+                ->get($this->client->baseUrl()."/repos/{$owner}/{$repo}/collaborators/{$username}/permission");
             if (! $response->successful()) {
                 return null;
             }
@@ -82,7 +87,7 @@ class GitHubCommentService
             Http::withToken($this->token)
                 ->timeout(10)
                 ->withHeaders(['Accept' => 'application/vnd.github+json'])
-                ->post("https://api.github.com/repos/{$owner}/{$repo}/issues/comments/{$commentId}/reactions", [
+                ->post($this->client->baseUrl()."/repos/{$owner}/{$repo}/issues/comments/{$commentId}/reactions", [
                     'content' => 'eyes',
                 ]);
         } catch (\Throwable $e) {

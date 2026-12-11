@@ -6,7 +6,12 @@ use Illuminate\Support\Facades\Http;
 
 class GitHubFileService
 {
-    public function __construct(private string $token) {}
+    private GitHubClient $client;
+
+    public function __construct(private string $token)
+    {
+        $this->client = new GitHubClient($token);
+    }
 
     /**
      * @return array<int, array<string, mixed>>
@@ -19,7 +24,7 @@ class GitHubFileService
             $response = Http::withToken($this->token)
                 ->timeout(30)->retry(2, 200)
                 ->withHeaders(['Accept' => 'application/vnd.github+json'])
-                ->get("https://api.github.com/repos/{$owner}/{$repo}/pulls/{$number}/files", [
+                ->get($this->client->baseUrl()."/repos/{$owner}/{$repo}/pulls/{$number}/files", [
                     'per_page' => 100,
                     'page' => $page,
                 ]);
@@ -37,7 +42,7 @@ class GitHubFileService
         $response = Http::withToken($this->token)
             ->timeout(30)->retry(2, 200)
             ->withHeaders(['Accept' => 'application/vnd.github.v3.diff'])
-            ->get("https://api.github.com/repos/{$owner}/{$repo}/pulls/{$number}");
+            ->get($this->client->baseUrl()."/repos/{$owner}/{$repo}/pulls/{$number}");
 
         $response->throw();
 
@@ -53,7 +58,7 @@ class GitHubFileService
         $response = Http::withToken($this->token)
             ->timeout(30)->retry(2, 200, throw: false)
             ->withHeaders(['Accept' => 'application/vnd.github.v3.diff'])
-            ->get("https://api.github.com/repos/{$owner}/{$repo}/compare/{$base}...{$head}");
+            ->get($this->client->baseUrl()."/repos/{$owner}/{$repo}/compare/{$base}...{$head}");
 
         if ($response->status() === 404) {
             return null;
@@ -77,12 +82,12 @@ class GitHubFileService
 
     public function readFileFromBranch(string $owner, string $repo, string $path, string $ref, int $offset = 1, int $limit = 2000): string
     {
-        $limit = min($limit, (int) config('reviewraven.max_diff_lines', 2000));
+        $limit = min($limit, (int) config('reviewraven.file_read_max_lines', 2000));
 
         $meta = Http::withToken($this->token)
             ->timeout(30)->retry(2, 200, throw: false)
             ->withHeaders(['Accept' => 'application/vnd.github+json'])
-            ->get("https://api.github.com/repos/{$owner}/{$repo}/contents/{$path}", ['ref' => $ref]);
+            ->get($this->client->baseUrl()."/repos/{$owner}/{$repo}/contents/{$path}", ['ref' => $ref]);
 
         if ($meta->failed()) {
             return "Unable to read {$path}: HTTP {$meta->status()}";
@@ -97,7 +102,7 @@ class GitHubFileService
                 $blob = Http::withToken($this->token)
                     ->timeout(30)->retry(2, 200, throw: false)
                     ->withHeaders(['Accept' => 'application/vnd.github+json'])
-                    ->get("https://api.github.com/repos/{$owner}/{$repo}/git/blobs/{$sha}");
+                    ->get($this->client->baseUrl()."/repos/{$owner}/{$repo}/git/blobs/{$sha}");
                 if ($blob->successful()) {
                     $content = base64_decode(str_replace("\n", '', $blob->json('content') ?? ''), true);
                 } else {

@@ -9,6 +9,13 @@ use Illuminate\Support\Facades\Http;
 
 class GithubConnectionService
 {
+    private GitHubClient $client;
+
+    public function __construct()
+    {
+        $this->client = new GitHubClient;
+    }
+
     /**
      * @return array{login: mixed, scopes: array<int, string>}
      */
@@ -17,7 +24,7 @@ class GithubConnectionService
         $response = Http::withToken($token)
             ->timeout(15)
             ->retry(2, 200)
-            ->get('https://api.github.com/user');
+            ->get($this->client->baseUrl().'/user');
 
         $response->throw();
 
@@ -34,7 +41,7 @@ class GithubConnectionService
         $response = Http::withToken($connection->token)
             ->timeout(30)
             ->retry(2, 200)
-            ->get('https://api.github.com/user/repos', [
+            ->get($this->client->baseUrl().'/user/repos', [
                 'per_page' => 100,
                 'sort' => 'updated',
             ]);
