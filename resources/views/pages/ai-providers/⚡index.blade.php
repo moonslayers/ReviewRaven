@@ -116,42 +116,91 @@ new #[Title('AI Providers')] class extends Component {
     }
 }; ?>
 
-<section class="w-full space-y-6">
-    <flux:heading level="2">{{ __('AI Providers') }}</flux:heading>
+<section class="w-full space-y-8">
+    <x-ui.page-header
+        :title="__('AI Providers')"
+        :description="__('Configure the models and endpoints that run your reviews. Providers are used in priority order.')"
+    />
 
-    <form wire:submit="save" class="space-y-4">
-        <flux:input wire:model="name" :label="__('Name')" />
-        <flux:select wire:model="type" :label="__('Type')">
-            <option value="openai_compatible">OpenAI compatible</option>
-            <option value="anthropic_compatible">Anthropic compatible</option>
-        </flux:select>
-        <flux:input wire:model="base_url" :label="__('Base URL')" />
-        <flux:input wire:model="api_key" type="password" :label="__('API Key')" placeholder="••••" />
-        <flux:input wire:model="model" :label="__('Model')" />
-        <flux:textarea wire:model="extra_headers" :label="__('Extra Headers (JSON)')" />
-        <flux:input wire:model="priority" type="number" :label="__('Priority')" />
-        <flux:checkbox wire:model="is_active" :label="__('Active')" />
-        <flux:button type="submit" variant="primary">{{ __('Save') }}</flux:button>
-        <flux:button type="button" wire:click="resetForm">{{ __('Cancel') }}</flux:button>
-    </form>
+    <div class="grid gap-6 lg:grid-cols-5">
+        <flux:card class="h-fit space-y-6 lg:col-span-2">
+            <x-ui.section
+                :title="$editingId ? __('Edit provider') : __('Add provider')"
+                :description="__('Keys are stored securely and are never shown again.')"
+            >
+                <form wire:submit="save" class="space-y-4">
+                    <flux:input wire:model="name" :label="__('Name')" placeholder="OpenAI" autocomplete="off" />
+                    <flux:select wire:model="type" :label="__('Type')">
+                        <flux:select.option value="openai_compatible">OpenAI compatible</flux:select.option>
+                        <flux:select.option value="anthropic_compatible">Anthropic compatible</flux:select.option>
+                    </flux:select>
+                    <flux:input wire:model="base_url" :label="__('Base URL')" placeholder="https://api.openai.com/v1" />
+                    <flux:input wire:model="api_key" type="password" :label="__('API Key')" placeholder="••••" viewable />
+                    <flux:input wire:model="model" :label="__('Model')" placeholder="gpt-4o-mini" />
+                    <div class="grid items-end gap-4 sm:grid-cols-2">
+                        <flux:input wire:model="priority" type="number" min="0" :label="__('Priority')" />
+                        <div class="pb-2">
+                            <flux:switch wire:model="is_active" :label="__('Active')" align="left" />
+                        </div>
+                    </div>
+                    <flux:textarea wire:model="extra_headers" :label="__('Extra headers (JSON)')" rows="3" placeholder='{"X-Custom-Header": "value"}' />
+                    <div class="flex flex-wrap items-center gap-2 pt-2">
+                        <flux:button type="submit" variant="primary" icon="check">{{ __('Save') }}</flux:button>
+                        <flux:button type="button" variant="ghost" wire:click="resetForm">{{ __('Cancel') }}</flux:button>
+                    </div>
+                </form>
+            </x-ui.section>
+        </flux:card>
 
-    <div class="space-y-2">
-        @foreach ($this->providers as $p)
-            <div class="flex items-center justify-between border p-3 rounded">
-                <div>
-                    <div class="font-medium">{{ $p->name }} ({{ $p->type }})</div>
-                    <div class="text-sm text-gray-500">{{ $p->base_url }} — {{ $p->model }} — priority {{ $p->priority }}</div>
-                    <div class="text-sm">API key: ••••</div>
+        <div class="space-y-4 lg:col-span-3">
+            <x-ui.section
+                :title="__('Configured providers')"
+                :description="__('Test a provider to verify its connection before a review runs.')"
+            >
+                <div class="space-y-3">
+                    @forelse ($this->providers as $p)
+                        <flux:card wire:key="provider-{{ $p->id }}" class="space-y-3">
+                            <div class="flex flex-wrap items-start justify-between gap-2">
+                                <div class="min-w-0 space-y-1">
+                                    <div class="flex flex-wrap items-center gap-2">
+                                        <flux:heading size="lg" class="truncate">{{ $p->name }}</flux:heading>
+                                        <x-ui.status-badge :status="$p->is_active ? 'active' : 'inactive'" />
+                                    </div>
+                                    <flux:text size="sm" class="truncate">{{ $p->base_url }}</flux:text>
+                                </div>
+                                <flux:badge color="zinc" size="sm">{{ $p->type }}</flux:badge>
+                            </div>
+
+                            <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-zinc-500 dark:text-zinc-400">
+                                @if ($p->model)
+                                    <span class="truncate">{{ $p->model }}</span>
+                                @endif
+                                <span>{{ __('Priority') }}: {{ $p->priority }}</span>
+                                <span>{{ __('API key') }}: ••••</span>
+                            </div>
+
+                            <div class="flex flex-wrap gap-2">
+                                <flux:button size="sm" icon="bolt" wire:click="test({{ $p->id }})">{{ __('Test') }}</flux:button>
+                                <flux:button size="sm" icon="pencil-square" wire:click="edit({{ $p->id }})">{{ __('Edit') }}</flux:button>
+                                <flux:button size="sm" variant="danger" icon="trash" wire:click="delete({{ $p->id }})">{{ __('Delete') }}</flux:button>
+                            </div>
+                        </flux:card>
+                    @empty
+                        <x-ui.empty-state
+                            icon="cpu-chip"
+                            :title="__('No providers yet')"
+                            :description="__('Add your first provider to start reviewing pull requests.')"
+                        />
+                    @endforelse
                 </div>
-                <div class="flex gap-2">
-                    <flux:button size="sm" wire:click="test({{ $p->id }})">{{ __('Test') }}</flux:button>
-                    <flux:button size="sm" wire:click="edit({{ $p->id }})">{{ __('Edit') }}</flux:button>
-                    <flux:button size="sm" variant="danger" wire:click="delete({{ $p->id }})">{{ __('Delete') }}</flux:button>
-                </div>
-            </div>
-        @endforeach
+            </x-ui.section>
+
+            @if ($testResult)
+                <flux:callout icon="signal">
+                    <flux:callout.heading>{{ __('Connection test') }}</flux:callout.heading>
+                    <flux:callout.text>{{ $testResult }}</flux:callout.text>
+                </flux:callout>
+            @endif
+        </div>
     </div>
-    @if ($testResult)
-        <div class="text-sm">{{ $testResult }}</div>
-    @endif
 </section>

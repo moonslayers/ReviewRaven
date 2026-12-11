@@ -8,7 +8,6 @@ use Livewire\Attributes\Title;
 use Livewire\Component;
 
 new #[Title('Agent Settings')] class extends Component {
-    public string $outputStyle = '';
     public string $extraInstructions = '';
     public string $min_severity = 'info';
     public int $max_inline_comments = 10;
@@ -19,7 +18,6 @@ new #[Title('Agent Settings')] class extends Component {
     public function mount(): void
     {
         $s = AgentSetting::firstOrCreate(['user_id' => Auth::id()], ReviewRavenPrompt::agentDefaults());
-        $this->outputStyle = ReviewRavenPrompt::PROMPT;
         $this->extraInstructions = $s->extra_instructions ?? '';
         $this->min_severity = $s->min_severity ?? 'info';
         $this->max_inline_comments = $s->max_inline_comments ?? 10;
@@ -57,23 +55,59 @@ new #[Title('Agent Settings')] class extends Component {
     }
 }; ?>
 
-<section class="w-full space-y-6">
-    <flux:heading level="2">{{ __('Agent Settings') }}</flux:heading>
-    <form wire:submit="save" class="space-y-4">
-        <flux:textarea :value="$outputStyle" :label="__('Output style (Review Raven, fixed)')" readonly rows="6" />
-        <flux:textarea wire:model="extraInstructions" :label="__('Extra instructions (optional)')" :description="__('Added on top of the Review Raven style, e.g. skip docs/ or apply repository rules. It never changes the output format.')" rows="4" />
-        <flux:select wire:model="min_severity" :label="__('Min Severity')">
-            <option value="info">info</option>
-            <option value="warning">warning</option>
-            <option value="error">error</option>
-        </flux:select>
-        <flux:input wire:model="max_inline_comments" type="number" :label="__('Max Inline Comments')" />
-        <flux:textarea wire:model="ignored_paths" :label="__('Ignored Paths (one per line)')" />
-        <flux:select wire:model="review_event" :label="__('Review Event')">
-            <option value="COMMENT">COMMENT</option>
-            <option value="REQUEST_CHANGES">REQUEST_CHANGES</option>
-        </flux:select>
-        <flux:input wire:model="language" :label="__('Language')" />
-        <flux:button type="submit" variant="primary">{{ __('Save') }}</flux:button>
+<section class="w-full space-y-8">
+    <x-ui.page-header
+        :title="__('Agent Settings')"
+        :description="__('Tune what gets reviewed and how findings are reported. The Review Raven output format stays fixed.')"
+    />
+
+    <form wire:submit="save" class="space-y-6">
+        <flux:card>
+            <x-ui.section
+                :title="__('Review behavior')"
+                :description="__('Controls which findings are published and how the review is submitted.')"
+            >
+                <div class="grid gap-4 sm:grid-cols-2">
+                    <flux:select wire:model="min_severity" :label="__('Min severity')">
+                        <option value="info">info</option>
+                        <option value="warning">warning</option>
+                        <option value="error">error</option>
+                    </flux:select>
+                    <flux:select wire:model="review_event" :label="__('Review event')">
+                        <option value="COMMENT">COMMENT</option>
+                        <option value="REQUEST_CHANGES">REQUEST_CHANGES</option>
+                    </flux:select>
+                    <flux:input wire:model="max_inline_comments" type="number" min="0" max="100" :label="__('Max inline comments')" />
+                    <flux:input wire:model="language" :label="__('Language')" placeholder="en" />
+                </div>
+            </x-ui.section>
+        </flux:card>
+
+        <flux:card>
+            <x-ui.section
+                :title="__('Extra context')"
+                :description="__('Optional instructions and paths that are added on top of the fixed Review Raven style.')"
+            >
+                <div class="space-y-4">
+                    <flux:textarea
+                        wire:model="extraInstructions"
+                        :label="__('Extra instructions (optional)')"
+                        :description="__('Added on top of the Review Raven style, e.g. skip docs/ or apply repository rules. It never changes the output format.')"
+                        rows="4"
+                    />
+                    <flux:textarea
+                        wire:model="ignored_paths"
+                        :label="__('Ignored paths')"
+                        :description="__('One path per line. Files matching these paths are skipped during review.')"
+                        rows="4"
+                        placeholder="vendor/&#10;node_modules/"
+                    />
+                </div>
+            </x-ui.section>
+        </flux:card>
+
+        <div class="flex justify-end">
+            <flux:button type="submit" variant="primary" icon="check">{{ __('Save settings') }}</flux:button>
+        </div>
     </form>
 </section>
