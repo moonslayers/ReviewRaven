@@ -2,6 +2,8 @@
 
 namespace App\Models;
 
+use App\Enums\PullRequestReviewStatus;
+use App\Enums\PullRequestState;
 use Database\Factories\PullRequestFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -20,6 +22,8 @@ class PullRequest extends Model
         return [
             'is_draft' => 'boolean',
             'last_seen_at' => 'datetime',
+            'state' => PullRequestState::class,
+            'review_status' => PullRequestReviewStatus::class,
         ];
     }
 

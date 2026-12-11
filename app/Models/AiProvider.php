@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Enums\AiProviderType;
 use Database\Factories\AiProviderFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Hidden;
@@ -26,6 +27,7 @@ class AiProvider extends Model
             'api_key' => 'encrypted',
             'extra_headers' => 'array',
             'is_active' => 'boolean',
+            'type' => AiProviderType::class,
         ];
     }
 

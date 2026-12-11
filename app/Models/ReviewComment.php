@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Enums\ReviewCommentStatus;
 use Database\Factories\ReviewCommentFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -13,6 +14,13 @@ class ReviewComment extends Model
 {
     /** @use HasFactory<ReviewCommentFactory> */
     use HasFactory;
+
+    protected function casts(): array
+    {
+        return [
+            'status' => ReviewCommentStatus::class,
+        ];
+    }
 
     /** @return BelongsTo<PullRequest, $this> */
     public function pullRequest(): BelongsTo

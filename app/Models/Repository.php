@@ -60,6 +60,14 @@ class Repository extends Model
         return $this->hasMany(PullRequest::class);
     }
 
+    public function scopePollable($query)
+    {
+        return $query->where('is_active', true)
+            ->where(function ($q) {
+                $q->whereNull('paused_until')->orWhere('paused_until', '<=', now());
+            });
+    }
+
     /**
      * Per-repository override wins; otherwise the user's agent setting applies,
      * and finally the application default (true preserves the existing behavior).

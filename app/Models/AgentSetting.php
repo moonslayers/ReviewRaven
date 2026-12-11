@@ -2,6 +2,8 @@
 
 namespace App\Models;
 
+use App\Enums\ReviewEvent;
+use App\Enums\Severity;
 use Database\Factories\AgentSettingFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -31,6 +33,8 @@ class AgentSetting extends Model
             'ignored_paths' => 'array',
             'auto_review' => 'boolean',
             'allowed_command_users' => 'array',
+            'min_severity' => Severity::class,
+            'review_event' => ReviewEvent::class,
         ];
     }
 

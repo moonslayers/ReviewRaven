@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Enums\ReviewRunStatus;
 use Database\Factories\ReviewRunFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -20,6 +21,7 @@ class ReviewRun extends Model
             'started_at' => 'datetime',
             'finished_at' => 'datetime',
             'cost_estimate' => 'decimal:6',
+            'status' => ReviewRunStatus::class,
         ];
     }
 
