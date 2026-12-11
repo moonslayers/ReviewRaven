@@ -1,5 +1,6 @@
 <?php
 
+use App\Enums\ReviewCommentStatus;
 use App\Jobs\PollRepositoryJob;
 use App\Jobs\ReviewPullRequestJob;
 use App\Models\AiProvider;
@@ -112,7 +113,7 @@ it('creates a single versioned principal review on first publication', function 
 
     expect(ReviewComment::count())->toBe(1)
         ->and(ReviewComment::first()->github_comment_id)->toBeNull()
-        ->and(ReviewComment::first()->status)->toBe('active')
+        ->and(ReviewComment::first()->status)->toBe(ReviewCommentStatus::Active)
         ->and($pr->fresh()->review_version)->toBe(1);
 });
 
@@ -228,10 +229,10 @@ it('tracks findings differentially on update without inline API', function () {
     Http::assertNotSent(fn (Request $request) => $request->method() === 'DELETE');
     Http::assertNotSent(fn (Request $request) => str_ends_with($request->url(), '/graphql'));
 
-    expect($vigente->fresh()->status)->toBe('active')
+    expect($vigente->fresh()->status)->toBe(ReviewCommentStatus::Active)
         ->and($cambiado->fresh()->body_hash)->toBe(hash('sha256', 'new body'))
-        ->and($cambiado->fresh()->status)->toBe('active')
-        ->and($obsoleto->fresh()->status)->toBe('resolved')
+        ->and($cambiado->fresh()->status)->toBe(ReviewCommentStatus::Active)
+        ->and($obsoleto->fresh()->status)->toBe(ReviewCommentStatus::Resolved)
         ->and(ReviewComment::where('path', 'src/foo.php')->where('line', 4)->where('status', 'active')->exists())->toBeTrue();
 
     $body = sentReviewBody('PUT', '/reviews/555');
@@ -276,8 +277,8 @@ it('matches duplicate active comments per line and resolves the leftovers', func
         10,
     );
 
-    expect($first->fresh()->status)->toBe('active')
-        ->and($second->fresh()->status)->toBe('resolved')
+    expect($first->fresh()->status)->toBe(ReviewCommentStatus::Active)
+        ->and($second->fresh()->status)->toBe(ReviewCommentStatus::Resolved)
         ->and(ReviewComment::count())->toBe(2);
 
     $body = sentReviewBody('PUT', '/reviews/555');
@@ -308,7 +309,7 @@ it('marks fixed findings resolved without GraphQL', function () {
     Http::assertNotSent(fn (Request $request) => $request->method() === 'POST' && str_ends_with($request->url(), '/pulls/1/comments'));
 
     $body = sentReviewBody('PUT', '/reviews/555');
-    expect($fixed->fresh()->status)->toBe('resolved')
+    expect($fixed->fresh()->status)->toBe(ReviewCommentStatus::Resolved)
         ->and(ReviewComment::where('path', 'src/foo.php')->where('line', 3)->count())->toBe(1)
         ->and($body)->toContain('Versión v2')
         ->toContain('✅ Resueltos: `src/foo.php:3`')
@@ -369,7 +370,7 @@ it('keeps persistent findings active across updates', function () {
     );
 
     $body = sentReviewBody('PUT', '/reviews/555');
-    expect($persistent->fresh()->status)->toBe('active')
+    expect($persistent->fresh()->status)->toBe(ReviewCommentStatus::Active)
         ->and(ReviewComment::count())->toBe(1)
         ->and($body)->toContain('♻️ Persistentes: `src/foo.php:2`')
         ->toContain('✅ Resueltos: ninguno');

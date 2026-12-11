@@ -1,5 +1,6 @@
 <?php
 
+use App\Enums\ReviewCommentStatus;
 use App\Models\PullRequest;
 use App\Models\Repository;
 use App\Models\ReviewComment;
@@ -81,7 +82,7 @@ it('updates the line and keeps one row when the same cause moves', function () {
     expect(ReviewComment::count())->toBe(1)
         ->and($original->fresh()->line)->toBe(40)
         ->and($original->fresh()->cause_hash)->toBe($cause)
-        ->and($original->fresh()->status)->toBe('active');
+        ->and($original->fresh()->status)->toBe(ReviewCommentStatus::Active);
 
     $body = contextReviewBody('PUT', '/reviews/555');
     expect($body)->toContain('♻️ Persistentes: `app/Services/DemoSmellsV4.php:40`')
@@ -114,12 +115,12 @@ it('never reopens a resolved cause', function () {
     app(ReviewPublisher::class)->publishUpdate($pr, 'ghp_test', 'summary', [], 'COMMENT', 10);
 
     $resolved = ReviewComment::firstOrFail();
-    expect($resolved->status)->toBe('resolved');
+    expect($resolved->status)->toBe(ReviewCommentStatus::Resolved);
 
     app(ReviewPublisher::class)->publishUpdate($pr, 'ghp_test', 'summary', [contextFinding(40)], 'COMMENT', 10);
 
     expect(ReviewComment::count())->toBe(1)
-        ->and($resolved->fresh()->status)->toBe('resolved');
+        ->and($resolved->fresh()->status)->toBe(ReviewCommentStatus::Resolved);
 });
 
 it('falls back to path and body hash for legacy comments without a cause', function () {

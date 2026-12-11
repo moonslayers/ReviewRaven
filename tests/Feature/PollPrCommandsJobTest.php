@@ -10,8 +10,11 @@ use App\Models\ReviewRun;
 use App\Models\User;
 use App\Services\AI\AiAskService;
 use App\Services\AI\AiReviewService;
+use App\Services\Commands\AskCommandHandler;
 use App\Services\Commands\CommandParser;
 use App\Services\Commands\CommandStateService;
+use App\Services\Commands\HelpCommandHandler;
+use App\Services\Commands\UpdateCommandHandler;
 use App\Services\GitHub\GitHubCommentService;
 use Illuminate\Support\Facades\Queue;
 use Mockery;
@@ -41,7 +44,7 @@ it('ignores bot comments', function () {
     $mock->shouldReceive('publishReply')->never();
     app()->instance(GitHubCommentService::class, $mock);
 
-    (new PollPrCommandsJob($this->repo->id))->handle(app(CommandParser::class), app(CommandStateService::class));
+    (new PollPrCommandsJob($this->repo->id))->handle(app(CommandParser::class), app(CommandStateService::class), app(HelpCommandHandler::class), app(UpdateCommandHandler::class), app(AskCommandHandler::class));
 
     expect(PrCommandState::where('github_comment_id', '1')->exists())->toBeTrue();
 });
@@ -55,7 +58,7 @@ it('publishes help reply', function () {
     $mock->shouldReceive('publishReply')->once();
     app()->instance(GitHubCommentService::class, $mock);
 
-    (new PollPrCommandsJob($this->repo->id))->handle(app(CommandParser::class), app(CommandStateService::class));
+    (new PollPrCommandsJob($this->repo->id))->handle(app(CommandParser::class), app(CommandStateService::class), app(HelpCommandHandler::class), app(UpdateCommandHandler::class), app(AskCommandHandler::class));
 });
 
 it('dispatches update force', function () {
@@ -67,7 +70,7 @@ it('dispatches update force', function () {
     $mock->shouldReceive('publishReply')->never();
     app()->instance(GitHubCommentService::class, $mock);
 
-    (new PollPrCommandsJob($this->repo->id))->handle(app(CommandParser::class), app(CommandStateService::class));
+    (new PollPrCommandsJob($this->repo->id))->handle(app(CommandParser::class), app(CommandStateService::class), app(HelpCommandHandler::class), app(UpdateCommandHandler::class), app(AskCommandHandler::class));
 
     Queue::assertPushedOn('reviews', ReviewPullRequestJob::class);
 });
@@ -93,7 +96,7 @@ it('ask happy creates completed run and quote', function () {
     $aiReview->shouldReceive('providersFor')->andReturn(collect([$provider]));
     app()->instance(AiReviewService::class, $aiReview);
 
-    (new PollPrCommandsJob($this->repo->id))->handle(app(CommandParser::class), app(CommandStateService::class));
+    (new PollPrCommandsJob($this->repo->id))->handle(app(CommandParser::class), app(CommandStateService::class), app(HelpCommandHandler::class), app(UpdateCommandHandler::class), app(AskCommandHandler::class));
 
     expect(ReviewRun::where('status', 'completed')->exists())->toBeTrue();
 });
@@ -107,7 +110,7 @@ it('ask without question publishes prompt and no run', function () {
     $mock->shouldReceive('publishReply')->once();
     app()->instance(GitHubCommentService::class, $mock);
 
-    (new PollPrCommandsJob($this->repo->id))->handle(app(CommandParser::class), app(CommandStateService::class));
+    (new PollPrCommandsJob($this->repo->id))->handle(app(CommandParser::class), app(CommandStateService::class), app(HelpCommandHandler::class), app(UpdateCommandHandler::class), app(AskCommandHandler::class));
 
     expect(ReviewRun::count())->toBe(0);
 });
@@ -130,7 +133,7 @@ it('ask error marks run failed', function () {
     $aiReview->shouldReceive('providersFor')->andReturn(collect([$provider]));
     app()->instance(AiReviewService::class, $aiReview);
 
-    (new PollPrCommandsJob($this->repo->id))->handle(app(CommandParser::class), app(CommandStateService::class));
+    (new PollPrCommandsJob($this->repo->id))->handle(app(CommandParser::class), app(CommandStateService::class), app(HelpCommandHandler::class), app(UpdateCommandHandler::class), app(AskCommandHandler::class));
 
     expect(ReviewRun::where('status', 'failed')->exists())->toBeTrue();
 });
@@ -150,7 +153,7 @@ it('truncates quote to 500', function () {
     $aiReview->shouldReceive('providersFor')->andReturn(collect([]));
     app()->instance(AiReviewService::class, $aiReview);
 
-    (new PollPrCommandsJob($this->repo->id))->handle(app(CommandParser::class), app(CommandStateService::class));
+    (new PollPrCommandsJob($this->repo->id))->handle(app(CommandParser::class), app(CommandStateService::class), app(HelpCommandHandler::class), app(UpdateCommandHandler::class), app(AskCommandHandler::class));
     expect(true)->toBeTrue();
 });
 
@@ -167,7 +170,7 @@ it('truncates thread to 8000', function () {
     $aiReview->shouldReceive('providersFor')->andReturn(collect([]));
     app()->instance(AiReviewService::class, $aiReview);
 
-    (new PollPrCommandsJob($this->repo->id))->handle(app(CommandParser::class), app(CommandStateService::class));
+    (new PollPrCommandsJob($this->repo->id))->handle(app(CommandParser::class), app(CommandStateService::class), app(HelpCommandHandler::class), app(UpdateCommandHandler::class), app(AskCommandHandler::class));
     expect(true)->toBeTrue();
 });
 
@@ -182,7 +185,7 @@ it('pauses on rate limit 403', function () {
     $mock->shouldReceive('listIssueComments')->andThrow($exc);
     app()->instance(GitHubCommentService::class, $mock);
 
-    (new PollPrCommandsJob($this->repo->id))->handle(app(CommandParser::class), app(CommandStateService::class));
+    (new PollPrCommandsJob($this->repo->id))->handle(app(CommandParser::class), app(CommandStateService::class), app(HelpCommandHandler::class), app(UpdateCommandHandler::class), app(AskCommandHandler::class));
 
     expect($this->repo->fresh()->paused_until)->not->toBeNull();
 });
@@ -200,7 +203,7 @@ it('dedupes processed comments', function () {
     $mock->shouldReceive('publishReply')->never();
     app()->instance(GitHubCommentService::class, $mock);
 
-    (new PollPrCommandsJob($this->repo->id))->handle(app(CommandParser::class), app(CommandStateService::class));
+    (new PollPrCommandsJob($this->repo->id))->handle(app(CommandParser::class), app(CommandStateService::class), app(HelpCommandHandler::class), app(UpdateCommandHandler::class), app(AskCommandHandler::class));
 });
 
 it('ignores non-command comments', function () {
@@ -212,7 +215,7 @@ it('ignores non-command comments', function () {
     $mock->shouldReceive('publishReply')->never();
     app()->instance(GitHubCommentService::class, $mock);
 
-    (new PollPrCommandsJob($this->repo->id))->handle(app(CommandParser::class), app(CommandStateService::class));
+    (new PollPrCommandsJob($this->repo->id))->handle(app(CommandParser::class), app(CommandStateService::class), app(HelpCommandHandler::class), app(UpdateCommandHandler::class), app(AskCommandHandler::class));
 });
 
 it('early returns when inactive', function () {
@@ -222,7 +225,7 @@ it('early returns when inactive', function () {
     $mock->shouldReceive('listIssueComments')->never();
     app()->instance(GitHubCommentService::class, $mock);
 
-    (new PollPrCommandsJob($this->repo->id))->handle(app(CommandParser::class), app(CommandStateService::class));
+    (new PollPrCommandsJob($this->repo->id))->handle(app(CommandParser::class), app(CommandStateService::class), app(HelpCommandHandler::class), app(UpdateCommandHandler::class), app(AskCommandHandler::class));
     expect(true)->toBeTrue();
 });
 
@@ -235,7 +238,7 @@ it('eyes reaction attempted on new command', function () {
     $mock->shouldReceive('publishReply')->once();
     app()->instance(GitHubCommentService::class, $mock);
 
-    (new PollPrCommandsJob($this->repo->id))->handle(app(CommandParser::class), app(CommandStateService::class));
+    (new PollPrCommandsJob($this->repo->id))->handle(app(CommandParser::class), app(CommandStateService::class), app(HelpCommandHandler::class), app(UpdateCommandHandler::class), app(AskCommandHandler::class));
 });
 
 it('no eyes reaction on dedupe or bot', function () {
@@ -250,5 +253,5 @@ it('no eyes reaction on dedupe or bot', function () {
     $mock->shouldReceive('addEyesReaction')->never();
     app()->instance(GitHubCommentService::class, $mock);
 
-    (new PollPrCommandsJob($this->repo->id))->handle(app(CommandParser::class), app(CommandStateService::class));
+    (new PollPrCommandsJob($this->repo->id))->handle(app(CommandParser::class), app(CommandStateService::class), app(HelpCommandHandler::class), app(UpdateCommandHandler::class), app(AskCommandHandler::class));
 });
