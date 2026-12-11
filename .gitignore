@@ -22,7 +22,24 @@ yarn-error.log
 /.nova
 /.vscode
 /.zed
-/.agents
+# Agent skills: share project skills with colleagues. Heavy third-party packs
+# (video-shotcraft, ~65MB) stay out and reinstall via skills-lock.json.
+/.agents/*
+!/.agents/skills
+/.agents/skills/*
+!/.agents/skills/deploying-to-cloud
+!/.agents/skills/fluxui-development
+!/.agents/skills/fortify-development
+!/.agents/skills/infer-conventions
+!/.agents/skills/laravel-best-practices
+!/.agents/skills/livewire-development
+!/.agents/skills/reviewraven-commands
+!/.agents/skills/reviewraven-domain-enums
+!/.agents/skills/reviewraven-live-ui
+!/.agents/skills/reviewraven-pipeline
+!/.agents/skills/reviewraven-prompt
+!/.agents/skills/tailwindcss-development
+!/.agents/skills/testing-best-practices
 /.amp
 /.claude
 /.codex
