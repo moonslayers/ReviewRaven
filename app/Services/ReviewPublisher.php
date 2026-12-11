@@ -19,11 +19,20 @@ class ReviewPublisher
         private GitHubReviewClient $github,
     ) {}
 
+    /**
+     * @param  array<int, array<string, mixed>>  $findings
+     * @return array<string, mixed>
+     */
     public function publish(PullRequest $pullRequest, string $token, string $summary, array $findings, string $event, int $maxInline): array
     {
         return $this->publishInitial($pullRequest, $token, $summary, $findings, $event, $maxInline);
     }
 
+    /**
+     * @param  array<int, array<string, mixed>>  $findings
+     * @param  array<string, mixed>  $guide
+     * @return array<string, mixed>
+     */
     public function publishInitial(PullRequest $pullRequest, string $token, string $summary, array $findings, string $event, int $maxInline, ?ReviewRun $run = null, ?int $version = null, array $guide = []): array
     {
         [$owner, $repo] = explode('/', $pullRequest->repository->full_name, 2);
@@ -56,6 +65,11 @@ class ReviewPublisher
         return $review;
     }
 
+    /**
+     * @param  array<int, array<string, mixed>>  $findings
+     * @param  array<string, mixed>  $guide
+     * @return array<string, mixed>
+     */
     public function publishUpdate(PullRequest $pullRequest, string $token, string $summary, array $findings, string $event, int $maxInline, ?ReviewRun $run = null, ?int $version = null, array $guide = []): array
     {
         if (blank($pullRequest->github_review_id)) {

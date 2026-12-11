@@ -39,6 +39,9 @@ class GitHubClient
         return (int) config('reviewraven.http_retry_delay_ms', 200);
     }
 
+    /**
+     * @param  array<string, string>  $headers
+     */
     public function request(array $headers = []): PendingRequest
     {
         $request = Http::withHeaders(array_merge([
@@ -56,6 +59,7 @@ class GitHubClient
     }
 
     /**
+     * @param  array<string, mixed>  $query
      * @return array<int, array<string, mixed>>
      */
     public function paginate(string $path, array $query = [], int $perPage = 100): array

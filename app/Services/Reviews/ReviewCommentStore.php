@@ -7,12 +7,17 @@ use App\Models\PullRequest;
 use App\Models\ReviewComment;
 use App\Models\ReviewRun;
 use App\Services\AI\ReviewRavenPrompt;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
 class ReviewCommentStore
 {
     public function __construct(private ReviewMarkdownRenderer $renderer) {}
 
+    /**
+     * @param  array<int, array<string, mixed>>  $findings
+     * @return array<int, array<string, mixed>>
+     */
     public function prepareFindings(array $findings): array
     {
         $seen = [];
@@ -32,6 +37,10 @@ class ReviewCommentStore
         return array_slice($unique, 0, (int) config('reviewraven.max_findings', ReviewRavenPrompt::MAX_FINDINGS));
     }
 
+    /**
+     * @param  array<int, array<string, mixed>>  $findings
+     * @return array<int, array<string, mixed>>
+     */
     public function sortFindings(array $findings): array
     {
         $severityRank = ['info' => 1, 'warning' => 2, 'error' => 3];
@@ -52,6 +61,9 @@ class ReviewCommentStore
         });
     }
 
+    /**
+     * @param  array<string, mixed>|null  $review
+     */
     public function persistReviewId(PullRequest $pullRequest, ?array $review, ?ReviewRun $run): void
     {
         $reviewId = $review['id'] ?? null;
@@ -62,6 +74,15 @@ class ReviewCommentStore
         $run?->update(['github_review_id' => $reviewId]);
     }
 
+    /**
+     * @param  array<int, array<string, mixed>>  $findings
+     * @return array{
+     *     matched: array<int, array{0: ReviewComment, 1: array<string, mixed>}>,
+     *     new: array<int, array<string, mixed>>,
+     *     resolved: Collection<int, ReviewComment>,
+     *     suppressed: array<int, array<string, mixed>>
+     * }
+     */
     public function diffAgainstActive(PullRequest $pullRequest, array $findings): array
     {
         $active = ReviewComment::query()
@@ -117,6 +138,10 @@ class ReviewCommentStore
         return ['matched' => $matched, 'new' => $new, 'resolved' => $resolved, 'suppressed' => $suppressed];
     }
 
+    /**
+     * @param  array<string, array<int, ReviewComment>>  $index
+     * @param  array<int, bool>  $claimed
+     */
     private function takeIndexed(array &$index, ?string $key, array &$claimed): ?ReviewComment
     {
         if ($key === null || $key === '' || empty($index[$key])) {
@@ -131,6 +156,14 @@ class ReviewCommentStore
         return $comment;
     }
 
+    /**
+     * @param  array{
+     *     matched: array<int, array{0: ReviewComment, 1: array<string, mixed>}>,
+     *     new: array<int, array<string, mixed>>,
+     *     resolved: Collection<int, ReviewComment>,
+     *     suppressed: array<int, array<string, mixed>>
+     * }  $diff
+     */
     public function applyUpdate(PullRequest $pullRequest, array $diff, ?ReviewRun $run): void
     {
         foreach ($diff['matched'] as [$comment, $finding]) {
@@ -152,6 +185,9 @@ class ReviewCommentStore
         }
     }
 
+    /**
+     * @param  array<string, mixed>  $finding
+     */
     public function createFindingComment(PullRequest $pullRequest, array $finding, ?ReviewRun $run): ReviewComment
     {
         return ReviewComment::create([

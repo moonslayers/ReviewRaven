@@ -7,6 +7,9 @@ use Illuminate\Support\Facades\Http;
 
 class GitHubReviewClient
 {
+    /**
+     * @return array<string, mixed>
+     */
     public function createReview(string $token, string $owner, string $repo, int $prNumber, string $body, string $event): array
     {
         $client = new GitHubClient($token);
@@ -23,6 +26,9 @@ class GitHubReviewClient
         return is_array($review) ? $review : [];
     }
 
+    /**
+     * @return array<string, mixed>
+     */
     public function updateReview(string $token, string $owner, string $repo, int $prNumber, string $reviewId, string $body): array
     {
         $client = new GitHubClient($token);

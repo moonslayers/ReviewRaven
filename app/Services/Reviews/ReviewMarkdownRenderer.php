@@ -2,6 +2,7 @@
 
 namespace App\Services\Reviews;
 
+use App\Models\ReviewComment;
 use Illuminate\Support\Str;
 
 class ReviewMarkdownRenderer
@@ -13,6 +14,11 @@ class ReviewMarkdownRenderer
         'nitpick' => ['title' => '🟣 Nitpick', 'icon' => '🟣'],
     ];
 
+    /**
+     * @param  array<int, array<string, mixed>>  $findings
+     * @param  array{previous: int, new: array<int, string>, persistent: array<int, string>, resolved: array<int, string>}|null  $changeSet
+     * @param  array<string, mixed>  $guide
+     */
     public function composeBody(int $version, string $sha, string $summary, array $findings, ?array $changeSet = null, array $guide = []): string
     {
         $lines = [];
@@ -75,6 +81,9 @@ class ReviewMarkdownRenderer
         return rtrim(implode("\n", $lines));
     }
 
+    /**
+     * @param  array<string, mixed>  $guide
+     */
     public function renderGuide(array $guide): string
     {
         $rows = [];
@@ -101,6 +110,9 @@ class ReviewMarkdownRenderer
         return implode("\n", $lines);
     }
 
+    /**
+     * @param  array<int, array<string, mixed>>  $findings
+     */
     public function renderGlobalPrompt(array $findings): string
     {
         $lines = [];
@@ -144,11 +156,17 @@ class ReviewMarkdownRenderer
     }
 
     // helpers
+    /**
+     * @param  array<string, mixed>  $finding
+     */
     public function findingKey(array $finding): string
     {
         return ((string) ($finding['path'] ?? '')).':'.((int) ($finding['line'] ?? 0));
     }
 
+    /**
+     * @param  array<string, mixed>  $finding
+     */
     public function findingCause(array $finding): string
     {
         $type = $this->typeLabel($finding);
@@ -159,6 +177,9 @@ class ReviewMarkdownRenderer
         return hash('sha256', $type.'|'.$title);
     }
 
+    /**
+     * @param  array<string, mixed>  $finding
+     */
     public function findingTitle(array $finding): string
     {
         $body = trim((string) ($finding['body'] ?? ''));
@@ -171,6 +192,9 @@ class ReviewMarkdownRenderer
         return Str::limit($title, 80);
     }
 
+    /**
+     * @param  array<string, mixed>  $finding
+     */
     public function findingDetail(array $finding): string
     {
         $body = trim((string) ($finding['body'] ?? ''));
@@ -178,7 +202,7 @@ class ReviewMarkdownRenderer
         return $body !== '' ? $body : 'Sin detalle adicional.';
     }
 
-    public function commentKey($comment): string
+    public function commentKey(ReviewComment $comment): string
     {
         return $comment->path.':'.((int) $comment->line);
     }
@@ -188,6 +212,9 @@ class ReviewMarkdownRenderer
         return hash('sha256', $body);
     }
 
+    /**
+     * @param  array<int, mixed>  $issues
+     */
     private function renderKeyIssues(array $issues): string
     {
         $lines = ['**🔑 Key issues to review**', ''];
@@ -253,6 +280,9 @@ class ReviewMarkdownRenderer
         return max(0, min(100, (int) $score)).'/100';
     }
 
+    /**
+     * @param  array<int, array<string, mixed>>  $findings
+     */
     private function renderFocusAreas(array $findings): string
     {
         $byPath = [];
@@ -273,6 +303,9 @@ class ReviewMarkdownRenderer
         return implode("\n\n", $blocks);
     }
 
+    /**
+     * @param  array<string, mixed>  $finding
+     */
     private function renderFinding(array $finding): string
     {
         $severity = $this->normalizeSeverity($finding['severity'] ?? 'info');
@@ -289,6 +322,9 @@ class ReviewMarkdownRenderer
         return $block;
     }
 
+    /**
+     * @param  array<string, mixed>  $finding
+     */
     private function renderSectionFinding(array $finding, string $icon): string
     {
         $path = (string) ($finding['path'] ?? '');
@@ -304,6 +340,9 @@ class ReviewMarkdownRenderer
         return $block."\n</details>";
     }
 
+    /**
+     * @param  array<string, mixed>  $finding
+     */
     private function renderProposedFix(array $finding): string
     {
         if (empty($finding['suggestion'])) {
@@ -313,6 +352,10 @@ class ReviewMarkdownRenderer
         return "<details>\n<summary>🛠️ Proposed fix</summary>\n\n```suggestion\n".rtrim((string) $finding['suggestion'])."\n```\n</details>";
     }
 
+    /**
+     * @param  array<string, mixed>  $guide
+     * @param  array<int, array<string, mixed>>  $findings
+     */
     private function renderStructuredData(array $guide, array $findings): string
     {
         if ($guide === []) {
@@ -372,6 +415,9 @@ class ReviewMarkdownRenderer
         return Str::limit(trim((string) preg_replace('/\s+/', ' ', $text)), 240);
     }
 
+    /**
+     * @param  array<string, mixed>  $finding
+     */
     private function sectionFor(array $finding): ?string
     {
         $type = strtolower((string) ($finding['type'] ?? ''));
@@ -379,6 +425,9 @@ class ReviewMarkdownRenderer
         return array_key_exists($type, self::SECTIONS) ? $type : null;
     }
 
+    /**
+     * @param  array<string, mixed>  $finding
+     */
     private function typeLabel(array $finding): string
     {
         $type = strtolower((string) ($finding['type'] ?? ''));
@@ -386,6 +435,9 @@ class ReviewMarkdownRenderer
         return in_array($type, ['bug', 'security', 'performance', 'style', 'minor', 'nitpick', 'outside', 'duplicate'], true) ? $type : 'issue';
     }
 
+    /**
+     * @param  array<string, mixed>  $finding
+     */
     private function findingDescription(array $finding): string
     {
         $body = trim((string) ($finding['body'] ?? ''));
@@ -415,6 +467,9 @@ class ReviewMarkdownRenderer
         };
     }
 
+    /**
+     * @param  array<int, string>  $keys
+     */
     private function formatKeys(array $keys): string
     {
         if ($keys === []) {

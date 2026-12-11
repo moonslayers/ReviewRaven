@@ -17,6 +17,9 @@ class AskCommandHandler
 {
     public function __construct(private AiAskService $ask, private AiReviewService $aiReview) {}
 
+    /**
+     * @param  array<string, mixed>  $comment
+     */
     public function handle(
         PullRequest $pr,
         string $question,

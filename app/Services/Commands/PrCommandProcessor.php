@@ -36,7 +36,7 @@ class PrCommandProcessor
             return;
         }
         $parts = explode('/', (string) $repository->full_name, 2);
-        $owner = $parts[0] ?? '';
+        $owner = $parts[0];
         $repo = $parts[1] ?? '';
 
         $pullRequests = PullRequest::where('repository_id', $repository->id)
