@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=1280, height=720">
+<title>ReviewRaven — README promo loop</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  html,body { width:1280px; height:720px; overflow:hidden; background:#09090b; }
+  body {
+    font-family:'Instrument Sans',ui-sans-serif,system-ui,-apple-system,'Segoe UI',sans-serif;
+    background:linear-gradient(180deg,#09090b 0%,#131316 60%,#1a1a1f 100%);
+    color:#fafafa;
+    -webkit-font-smoothing:antialiased;
+  }
+  .stage { position:relative; width:1280px; height:720px; overflow:hidden; }
+  /* top bar */
+  .topbar { position:absolute; top:0; left:0; right:0; height:72px; display:flex; align-items:center; justify-content:space-between; padding:0 56px; z-index:5; }
+  .brand { display:flex; align-items:center; gap:12px; font-weight:600; font-size:22px; letter-spacing:-0.01em; }
+  .logo { width:36px; height:36px; border-radius:10px; background:#fafafa; color:#09090b; display:flex; align-items:center; justify-content:center; font-size:20px; font-weight:800; }
+  .pill { font-size:14px; color:#d4d4d8; border:1px solid #3f3f46; border-radius:999px; padding:7px 16px; background:rgba(255,255,255,.04); }
+  /* scenes */
+  .scene { position:absolute; inset:72px 0 56px 0; display:flex; align-items:center; justify-content:center; opacity:0; animation:sceneLoop 7.2s infinite; }
+  .s1 { animation-delay:0s; } .s2 { animation-delay:1.8s; } .s3 { animation-delay:3.6s; } .s4 { animation-delay:5.4s; }
+  @keyframes sceneLoop {
+    0% { opacity:0; transform:translateY(18px); }
+    2% { opacity:1; transform:translateY(0); }
+    23% { opacity:1; transform:translateY(0); }
+    25%,100% { opacity:0; transform:translateY(-14px); }
+  }
+  /* S1 hero */
+  .hero { text-align:center; max-width:900px; }
+  .badge { display:inline-flex; align-items:center; gap:8px; font-size:14px; color:#e4e4e7; border:1px solid #3f3f46; background:rgba(255,255,255,.05); padding:7px 16px; border-radius:999px; margin-bottom:22px; }
+  .hero h1 { font-size:56px; line-height:1.05; letter-spacing:-0.03em; font-weight:650; }
+  .hero h1 span { color:#a1a1aa; }
+  .hero p { margin-top:16px; font-size:19px; color:#a1a1aa; }
+  .cards3 { margin-top:30px; display:flex; gap:16px; justify-content:center; }
+  .mini { width:250px; text-align:left; background:rgba(255,255,255,.045); border:1px solid #2b2b31; border-radius:16px; padding:18px; animation:rise 7.2s infinite; }
+  .s1 .mini:nth-child(1){animation-delay:.15s}.s1 .mini:nth-child(2){animation-delay:.3s}.s1 .mini:nth-child(3){animation-delay:.45s}
+  @keyframes rise { 0%,4%{opacity:0; transform:translateY(16px)} 7%,23%{opacity:1; transform:none} 25%,100%{opacity:0} }
+  .mini b { display:block; font-size:16px; margin:10px 0 6px; }
+  .mini span { font-size:13.5px; color:#a1a1aa; line-height:1.45; display:block; }
+  .ico { width:30px; height:30px; border-radius:9px; background:#27272a; display:flex; align-items:center; justify-content:center; font-size:15px; }
+  /* S2 dashboard */
+  .dash { width:1020px; background:rgba(255,255,255,.035); border:1px solid #2b2b31; border-radius:22px; padding:28px 30px; }
+  .dash h2 { font-size:24px; letter-spacing:-0.01em; } .dash small { color:#a1a1aa; font-size:14px; }
+  .stats { display:flex; gap:14px; margin:18px 0; }
+  .stat { flex:1; background:#17171b; border:1px solid #2e2e35; border-radius:14px; padding:16px 18px; }
+  .stat i { font-style:normal; font-size:12.5px; color:#a1a1aa; text-transform:uppercase; letter-spacing:.06em; }
+  .stat b { display:block; font-size:34px; margin-top:4px; letter-spacing:-0.02em; }
+  .stat em { font-style:normal; font-size:12.5px; color:#71717a; }
+  .live { color:#34d399 !important; }
+  .rows { border-top:1px solid #2b2b31; padding-top:14px; display:flex; flex-direction:column; gap:10px; }
+  .row { display:flex; align-items:center; gap:12px; font-size:14.5px; background:#141417; border:1px solid #26262c; border-radius:11px; padding:10px 14px; }
+  .st { font-size:12px; font-weight:700; border-radius:999px; padding:3px 11px; }
+  .ok { background:rgba(52,211,153,.14); color:#34d399; border:1px solid rgba(52,211,153,.35); }
+  .run { background:rgba(96,165,250,.14); color:#60a5fa; border:1px solid rgba(96,165,250,.35); }
+  .fail { background:rgba(248,113,113,.13); color:#f87171; border:1px solid rgba(248,113,113,.35); }
+  .mono { font-family:ui-monospace,'SF Mono',Menlo,Consolas,monospace; color:#d4d4d8; }
+  .cost { margin-left:auto; color:#a1a1aa; }
+  /* S3 finding */
+  .find { width:1020px; display:flex; gap:18px; }
+  .code { flex:1.2; background:#0e0e11; border:1px solid #2b2b31; border-radius:18px; padding:22px 24px; font-family:ui-monospace,'SF Mono',Menlo,Consolas,monospace; font-size:15.5px; line-height:1.75; }
+  .code .del { background:rgba(248,113,113,.13); color:#fca5a5; display:block; border-radius:8px; padding:0 10px; }
+  .code .add { background:rgba(52,211,153,.12); color:#6ee7b7; display:block; border-radius:8px; padding:0 10px; }
+  .code .cm { color:#63636b; }
+  .fcard { flex:1; background:#17171b; border:1px solid #2e2e35; border-radius:18px; padding:24px; }
+  .fcard h3 { font-size:20px; margin:12px 0 8px; } .fcard p { font-size:14.5px; color:#b9b9c0; line-height:1.55; }
+  .sev { display:inline-block; font-size:12px; font-weight:800; letter-spacing:.05em; background:#f87171; color:#09090b; border-radius:999px; padding:4px 12px; }
+  /* S4 ask */
+  .ask { width:1020px; background:rgba(255,255,255,.035); border:1px solid #2b2b31; border-radius:22px; padding:30px 34px; }
+  .cmd { font-family:ui-monospace,Menlo,Consolas,monospace; font-size:20px; background:#0e0e11; border:1px solid #2e2e35; border-radius:12px; padding:14px 18px; }
+  .cmd b { color:#6ee7b7; }
+  .ans { margin-top:16px; font-size:16.5px; line-height:1.6; color:#d4d4d8; border-left:3px solid #fafafa; padding-left:18px; }
+  .ans small { color:#8b8b93; display:block; margin-top:8px; font-size:13.5px; }
+  .cta { margin-top:20px; display:flex; align-items:center; gap:14px; }
+  .btn { background:#fafafa; color:#09090b; font-weight:700; font-size:15px; border-radius:11px; padding:11px 22px; }
+  .ghost { color:#a1a1aa; font-size:14.5px; }
+  /* progress */
+  .progress { position:absolute; left:56px; right:56px; bottom:26px; height:3px; background:#26262c; border-radius:99px; overflow:hidden; }
+  .progress i { display:block; height:100%; width:100%; background:#fafafa; transform-origin:left; animation:bar 7.2s linear infinite; }
+  @keyframes bar { from{transform:scaleX(0)} to{transform:scaleX(1)} }
+</style>
+</head>
+<body>
+<div class="stage">
+  <div class="topbar">
+    <div class="brand"><span class="logo">R</span> ReviewRaven</div>
+    <div class="pill">Laravel &nbsp;·&nbsp; Livewire &nbsp;·&nbsp; Self-hosted</div>
+  </div>
+
+  <div class="scene s1">
+    <div class="hero">
+      <div class="badge">✦ AI pull request reviews</div>
+      <h1>Code reviews that read<br><span>like a senior engineer wrote them.</span></h1>
+      <p>Severity-ranked findings, inline where they matter. Your provider, your rules.</p>
+      <div class="cards3">
+        <div class="mini"><div class="ico">◈</div><b>Severity aware</b><span>Important findings never get lost in the noise.</span></div>
+        <div class="mini"><div class="ico">◐</div><b>Inline comments</b><span>Feedback lands on the changed lines of the PR.</span></div>
+        <div class="mini"><div class="ico">⬣</div><b>Your rules</b><span>Bring your provider, teach the reviewer your conventions.</span></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="scene s2">
+    <div class="dash">
+      <h2>Dashboard <small>— live status of repos &amp; runs, auto-refresh</small></h2>
+      <div class="stats">
+        <div class="stat"><i>Active repos</i><b>4</b><em>polling every minute</em></div>
+        <div class="stat"><i>Total runs</i><b>128</b><em>12 in last 24 h</em></div>
+        <div class="stat"><i>Failed</i><b>3</b><em>need attention</em></div>
+        <div class="stat"><i class="live">● Live</i><b>2</b><em>updating every 5 s</em></div>
+      </div>
+      <div class="rows">
+        <div class="row"><span class="st ok">COMPLETED</span><span class="mono">acme/checkout #482</span><span class="cost">$0.041 · 12.3k tokens</span></div>
+        <div class="row"><span class="st run">RUNNING</span><span class="mono">acme/api #1190</span><span class="cost">gpt-5 · streaming…</span></div>
+        <div class="row"><span class="st fail">FAILED</span><span class="mono">acme/web #77</span><span class="cost">retry · timeout 600s</span></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="scene s3">
+    <div class="find">
+      <div class="code">
+        <span class="cm">// app/Services/GitHub/GitHubClient.php</span>
+        <span class="del">- $res = Http::get($url); // no timeout</span>
+        <span class="add">+ $res = Http::timeout(10)-&gt;get($url);</span>
+        <span class="cm">  if ($res-&gt;failed()) { … }</span>
+      </div>
+      <div class="fcard">
+        <span class="sev">ERROR</span>
+        <h3>Unbounded HTTP call</h3>
+        <p>Polling runs on a 60s scheduler — one hanging request stalls the whole queue. Set an explicit timeout and retry with backoff.</p>
+      </div>
+    </div>
+  </div>
+
+  <div class="scene s4">
+    <div class="ask">
+      <div class="cmd"><b>/ask</b> &nbsp;What does this change do to the auth flow?</div>
+      <div class="ans">It keeps the Fortify session guard intact — the new middleware only short-circuits token refresh, login and 2FA paths are untouched.<small>⌁ quoted with PR link · answered inline by ReviewRaven</small></div>
+      <div class="cta"><span class="btn">Get started in 5 min →</span><span class="ghost">/help &nbsp; /update &nbsp; /ask &nbsp;·&nbsp; docs/commands.md</span></div>
+    </div>
+  </div>
+
+  <div class="progress"><i></i></div>
+</div>
+</body>
+</html>
