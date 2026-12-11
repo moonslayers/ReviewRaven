@@ -35,6 +35,9 @@ class ReviewPublisher
 
     /**
      * Backwards-compatible entry point. First publication creates the review.
+     *
+     * @param  array<int, array<string, mixed>>  $findings
+     * @return array<string, mixed>
      */
     public function publish(PullRequest $pullRequest, string $token, string $summary, array $findings, string $event, int $maxInline): array
     {
@@ -42,7 +45,9 @@ class ReviewPublisher
     }
 
     /**
+     * @param  array<int, array<string, mixed>>  $findings
      * @param  array<string, mixed>  $guide
+     * @return array<string, mixed>
      */
     public function publishInitial(PullRequest $pullRequest, string $token, string $summary, array $findings, string $event, int $maxInline, ?ReviewRun $run = null, ?int $version = null, array $guide = []): array
     {
@@ -83,7 +88,9 @@ class ReviewPublisher
     }
 
     /**
+     * @param  array<int, array<string, mixed>>  $findings
      * @param  array<string, mixed>  $guide
+     * @return array<string, mixed>
      */
     public function publishUpdate(PullRequest $pullRequest, string $token, string $summary, array $findings, string $event, int $maxInline, ?ReviewRun $run = null, ?int $version = null, array $guide = []): array
     {
@@ -141,7 +148,7 @@ class ReviewPublisher
         $severityRank = ['info' => 1, 'warning' => 2, 'error' => 3];
         usort($findings, fn (array $a, array $b) => ($severityRank[$b['severity'] ?? 'info'] ?? 1) <=> ($severityRank[$a['severity'] ?? 'info'] ?? 1));
 
-        return array_values($findings);
+        return $findings;
     }
 
     /**
@@ -293,9 +300,6 @@ class ReviewPublisher
         }
 
         $comment = array_shift($index[$key]);
-        if ($comment === null) {
-            return null;
-        }
 
         if (isset($claimed[$comment->id])) {
             return $this->takeIndexed($index, $key, $claimed);

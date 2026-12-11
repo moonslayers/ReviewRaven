@@ -23,16 +23,19 @@ class PullRequest extends Model
         ];
     }
 
+    /** @return BelongsTo<Repository, $this> */
     public function repository(): BelongsTo
     {
         return $this->belongsTo(Repository::class);
     }
 
+    /** @return HasMany<ReviewRun, $this> */
     public function reviewRuns(): HasMany
     {
         return $this->hasMany(ReviewRun::class);
     }
 
+    /** @return HasMany<ReviewComment, $this> */
     public function reviewComments(): HasMany
     {
         return $this->hasMany(ReviewComment::class);

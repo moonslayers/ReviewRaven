@@ -8,8 +8,17 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Carbon;
 
-#[Fillable(['github_connection_id', 'full_name', 'default_branch', 'is_active', 'poll_interval_minutes', 'last_polled_at', 'pulls_etag', 'last_error', 'ai_provider_id', 'paused_until'])]
+/**
+ * @property string $full_name
+ * @property string $default_branch
+ * @property bool|null $auto_review_on_update
+ * @property int $poll_interval_minutes
+ * @property Carbon|null $last_polled_at
+ * @property Carbon|null $paused_until
+ */
+#[Fillable(['github_connection_id', 'full_name', 'default_branch', 'is_active', 'auto_review_on_update', 'poll_interval_minutes', 'last_polled_at', 'pulls_etag', 'last_error', 'ai_provider_id', 'paused_until'])]
 class Repository extends Model
 {
     /** @use HasFactory<RepositoryFactory> */
@@ -27,23 +36,38 @@ class Repository extends Model
     {
         return [
             'is_active' => 'boolean',
+            'auto_review_on_update' => 'boolean',
             'last_polled_at' => 'datetime',
             'paused_until' => 'datetime',
         ];
     }
 
+    /** @return BelongsTo<GithubConnection, $this> */
     public function githubConnection(): BelongsTo
     {
         return $this->belongsTo(GithubConnection::class, 'github_connection_id');
     }
 
+    /** @return BelongsTo<AiProvider, $this> */
     public function aiProvider(): BelongsTo
     {
         return $this->belongsTo(AiProvider::class, 'ai_provider_id');
     }
 
+    /** @return HasMany<PullRequest, $this> */
     public function pullRequests(): HasMany
     {
         return $this->hasMany(PullRequest::class);
+    }
+
+    /**
+     * Per-repository override wins; otherwise the user's agent setting applies,
+     * and finally the application default (true preserves the existing behavior).
+     */
+    public function shouldAutoReviewOnUpdate(?AgentSetting $settings = null): bool
+    {
+        return $this->auto_review_on_update
+            ?? $settings?->auto_review
+            ?? (bool) config('reviewraven.auto_review', true);
     }
 }

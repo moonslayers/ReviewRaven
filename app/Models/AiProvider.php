@@ -10,6 +10,9 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
+/**
+ * @property array<string, string>|null $extra_headers
+ */
 #[Fillable(['user_id', 'name', 'type', 'base_url', 'api_key', 'model', 'extra_headers', 'priority', 'is_active'])]
 #[Hidden(['api_key'])]
 class AiProvider extends Model
@@ -26,16 +29,19 @@ class AiProvider extends Model
         ];
     }
 
+    /** @return BelongsTo<User, $this> */
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class);
     }
 
+    /** @return HasMany<Repository, $this> */
     public function repositories(): HasMany
     {
         return $this->hasMany(Repository::class, 'ai_provider_id');
     }
 
+    /** @return HasMany<ReviewRun, $this> */
     public function reviewRuns(): HasMany
     {
         return $this->hasMany(ReviewRun::class);

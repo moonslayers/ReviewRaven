@@ -8,19 +8,32 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
-#[Fillable(['user_id', 'instructions', 'extra_instructions', 'min_severity', 'max_inline_comments', 'ignored_paths', 'review_event', 'language'])]
+/**
+ * @property array<int, string>|null $ignored_paths
+ * @property bool $auto_review
+ */
+#[Fillable(['user_id', 'instructions', 'extra_instructions', 'min_severity', 'max_inline_comments', 'ignored_paths', 'review_event', 'language', 'auto_review'])]
 class AgentSetting extends Model
 {
     /** @use HasFactory<AgentSettingFactory> */
     use HasFactory;
 
+    /**
+     * @var array<string, mixed>
+     */
+    protected $attributes = [
+        'auto_review' => true,
+    ];
+
     protected function casts(): array
     {
         return [
             'ignored_paths' => 'array',
+            'auto_review' => 'boolean',
         ];
     }
 
+    /** @return BelongsTo<User, $this> */
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class);

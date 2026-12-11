@@ -8,6 +8,9 @@ class GitHubFileService
 {
     public function __construct(private string $token) {}
 
+    /**
+     * @return array<int, array<string, mixed>>
+     */
     public function listChangedFiles(string $owner, string $repo, int $number): array
     {
         $files = [];

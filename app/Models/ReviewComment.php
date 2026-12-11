@@ -14,11 +14,13 @@ class ReviewComment extends Model
     /** @use HasFactory<ReviewCommentFactory> */
     use HasFactory;
 
+    /** @return BelongsTo<PullRequest, $this> */
     public function pullRequest(): BelongsTo
     {
         return $this->belongsTo(PullRequest::class);
     }
 
+    /** @return BelongsTo<ReviewRun, $this> */
     public function reviewRun(): BelongsTo
     {
         return $this->belongsTo(ReviewRun::class);

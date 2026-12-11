@@ -23,11 +23,13 @@ class ReviewRun extends Model
         ];
     }
 
+    /** @return BelongsTo<PullRequest, $this> */
     public function pullRequest(): BelongsTo
     {
         return $this->belongsTo(PullRequest::class);
     }
 
+    /** @return BelongsTo<AiProvider, $this> */
     public function aiProvider(): BelongsTo
     {
         return $this->belongsTo(AiProvider::class, 'ai_provider_id');

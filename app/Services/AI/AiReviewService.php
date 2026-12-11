@@ -12,6 +12,9 @@ use Illuminate\Support\Facades\Http;
 
 class AiReviewService
 {
+    /**
+     * @return Collection<int, AiProvider>
+     */
     public function providersFor(PullRequest $pullRequest): Collection
     {
         $repository = $pullRequest->repository;
@@ -76,6 +79,9 @@ class AiReviewService
         return new ReviewContext($full, $incremental, $previous, $baseRef, $head, $hasIncremental);
     }
 
+    /**
+     * @return array{summary: string, findings: array<int, array<string, mixed>>, review: array<string, mixed>, tokens_in: int, tokens_out: int, model: mixed}
+     */
     public function review(PullRequest $pullRequest, AgentSetting $settings, AiProvider $provider, GitHubFileService $github): array
     {
         $repository = $pullRequest->repository;
@@ -111,7 +117,7 @@ class AiReviewService
             ], $deadline);
 
             if ($provider->type === 'anthropic_compatible') {
-                $content = $response['content'] ?? [];
+                $content = is_array($response['content'] ?? null) ? $response['content'] : [];
                 $toolUses = array_values(array_filter($content, fn ($b) => ($b['type'] ?? '') === 'tool_use'));
                 if ($toolUses === []) {
                     $text = collect($content)->firstWhere('type', 'text')['text'] ?? '';
@@ -157,6 +163,11 @@ class AiReviewService
         throw new \RuntimeException('LLM did not return final JSON');
     }
 
+    /**
+     * @param  array<int, array<string, mixed>>  $messages
+     * @param  array<string, array<string, mixed>>  $tools
+     * @return array<string, mixed>
+     */
     private function chat(AiProvider $provider, array $messages, array $tools, ?\DateTimeInterface $deadline = null): array
     {
         $base = rtrim($provider->base_url, '/');
@@ -184,7 +195,9 @@ class AiReviewService
                 ]);
             $response->throw();
 
-            return $response->json();
+            $data = $response->json();
+
+            return is_array($data) ? $data : [];
         }
 
         $openaiTools = [];
@@ -203,7 +216,9 @@ class AiReviewService
             ]);
         $response->throw();
 
-        return $response->json();
+        $data = $response->json();
+
+        return is_array($data) ? $data : [];
     }
 
     /**
@@ -237,6 +252,10 @@ class AiReviewService
         return max(1, min((int) config('reviewraven.ai_call_timeout', 300), $remaining));
     }
 
+    /**
+     * @param  array<string, mixed>  $response
+     * @return array{summary: string, findings: array<int, array<string, mixed>>, review: array<string, mixed>, tokens_in: int, tokens_out: int, model: mixed}
+     */
     private function parseResult(string $text, array $response): array
     {
         if (preg_match('/\{.*\}/s', $text, $m)) {
@@ -247,9 +266,16 @@ class AiReviewService
             throw new \RuntimeException('Invalid LLM JSON response');
         }
 
+        $findings = [];
+        foreach ((array) ($data['findings'] ?? []) as $finding) {
+            if (is_array($finding)) {
+                $findings[] = $finding;
+            }
+        }
+
         return [
             'summary' => (string) ($data['summary'] ?? ''),
-            'findings' => array_values($data['findings'] ?? []),
+            'findings' => $findings,
             'review' => $this->parseReviewGuide($data),
             'tokens_in' => (int) ($response['usage']['prompt_tokens'] ?? $response['usage']['input_tokens'] ?? 0),
             'tokens_out' => (int) ($response['usage']['completion_tokens'] ?? $response['usage']['output_tokens'] ?? 0),

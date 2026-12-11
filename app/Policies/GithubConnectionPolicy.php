@@ -9,7 +9,7 @@ class GithubConnectionPolicy
 {
     public function viewAny(User $user): bool
     {
-        return $user->id !== null;
+        return true;
     }
 
     public function view(User $user, GithubConnection $connection): bool

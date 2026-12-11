@@ -94,7 +94,7 @@ class PollRepositoryJob implements ShouldBeUnique, ShouldQueue
             }
 
             $remaining = $response->header('X-RateLimit-Remaining');
-            if ($remaining !== null && (int) $remaining < 500) {
+            if ((int) $remaining < 500) {
                 $reset = $response->header('X-RateLimit-Reset');
                 $pausedUntil = $reset ? Carbon::createFromTimestamp((int) $reset) : now()->addMinutes(10);
                 $repository->update(['paused_until' => $pausedUntil, 'last_error' => 'Rate limit low']);

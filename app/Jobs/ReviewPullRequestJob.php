@@ -105,7 +105,7 @@ class ReviewPullRequestJob implements ShouldBeUnique, ShouldQueue
                     $event = $settings->review_event ?: 'COMMENT';
                     $maxInline = (int) ($settings->max_inline_comments ?? 10);
 
-                    $guide = $result['review'] ?? [];
+                    $guide = $result['review'];
 
                     if ($isUpdate) {
                         $review = $publisher->publishUpdate(

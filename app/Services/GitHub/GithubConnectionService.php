@@ -9,6 +9,9 @@ use Illuminate\Support\Facades\Http;
 
 class GithubConnectionService
 {
+    /**
+     * @return array{login: mixed, scopes: array<int, string>}
+     */
     public function validateToken(string $token): array
     {
         $response = Http::withToken($token)

@@ -9,6 +9,9 @@ use Illuminate\Support\Facades\Http;
 
 class AiProviderService
 {
+    /**
+     * @return array{ok: bool, message: string}
+     */
     public function testConnection(AiProvider $provider): array
     {
         $headers = ['Authorization' => 'Bearer '.$provider->api_key];
@@ -47,6 +50,9 @@ class AiProviderService
         }
     }
 
+    /**
+     * @return Collection<int, AiProvider>
+     */
     public function orderedForUser(int $userId): Collection
     {
         return AiProvider::where('user_id', $userId)

@@ -13,6 +13,9 @@ class DemoSmellsV4
         return implode('', array_map(fn (string $part): string => mb_substr($part, 0, 1), $parts));
     }
 
+    /**
+     * @return array<int, \stdClass>
+     */
     public function findUser(string $email): array
     {
         return DB::select('SELECT * FROM users WHERE email = ?', [$email]);
