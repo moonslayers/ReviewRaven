@@ -27,6 +27,7 @@ function makeComment(int $id, string $body, string $author = 'alice'): array
         'id' => $id,
         'body' => $body,
         'user' => ['login' => $author],
+        'author_association' => 'OWNER',
         'html_url' => "https://github.com/o/r/issues/{$id}",
     ];
 }
