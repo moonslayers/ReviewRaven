@@ -63,7 +63,7 @@ class AiAskService
                 ],
             ], $deadline);
 
-            if (($provider->type instanceof \BackedEnum ? $provider->type->value : (string) $provider->type) === 'anthropic_compatible') {
+            if ($provider->type->value === 'anthropic_compatible') {
                 $content = is_array($response['content'] ?? null) ? $response['content'] : [];
                 $toolUses = array_values(array_filter($content, fn ($b) => ($b['type'] ?? '') === 'tool_use'));
                 if ($toolUses === []) {

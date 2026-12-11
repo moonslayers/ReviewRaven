@@ -82,7 +82,7 @@ class AiReviewService
                 'title' => $comment->title,
                 'path' => (string) $comment->path,
                 'line' => (int) $comment->line,
-                'status' => (string) ($comment->status instanceof \BackedEnum ? $comment->status->value : $comment->status),
+                'status' => $comment->status->value,
             ])
             ->all();
 
@@ -189,7 +189,7 @@ class AiReviewService
                 throw $e;
             }
 
-            if (($provider->type instanceof \BackedEnum ? $provider->type->value : (string) $provider->type) === 'anthropic_compatible') {
+            if ($provider->type->value === 'anthropic_compatible') {
                 $content = is_array($response['content'] ?? null) ? $response['content'] : [];
                 $toolUses = array_values(array_filter($content, fn ($b) => ($b['type'] ?? '') === 'tool_use'));
                 if ($toolUses === [] || $tools === []) {

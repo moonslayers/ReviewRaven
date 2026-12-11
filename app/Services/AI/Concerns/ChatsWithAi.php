@@ -69,7 +69,7 @@ trait ChatsWithAi
         $retries = (int) config('reviewraven.http_retries', 2);
         $retryDelay = (int) config('reviewraven.http_retry_delay_ms', 200);
 
-        $type = $provider->type instanceof \BackedEnum ? $provider->type->value : (string) $provider->type;
+        $type = $provider->type->value;
 
         if ($type === 'anthropic_compatible') {
             $anthropicTools = [];

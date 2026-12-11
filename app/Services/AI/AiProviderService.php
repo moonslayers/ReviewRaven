@@ -2,6 +2,7 @@
 
 namespace App\Services\AI;
 
+use App\Enums\AiProviderType;
 use App\Models\AiProvider;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\Client\ConnectionException;
@@ -22,7 +23,7 @@ class AiProviderService
         $base = rtrim($provider->base_url, '/');
 
         try {
-            if ($provider->type === 'anthropic_compatible') {
+            if ($provider->type === AiProviderType::AnthropicCompatible) {
                 $response = Http::withHeaders($headers)
                     ->timeout(10)
                     ->retry(2, 200, throw: false)

@@ -24,7 +24,7 @@ class ContextCompactor
 
         $response = $this->chat($provider, $compactionMessages, [], $deadline);
 
-        $type = $provider->type instanceof \BackedEnum ? $provider->type->value : (string) $provider->type;
+        $type = $provider->type->value;
         if ($type === 'anthropic_compatible') {
             $content = is_array($response['content'] ?? null) ? $response['content'] : [];
             $text = collect($content)->firstWhere('type', 'text')['text'] ?? '';
