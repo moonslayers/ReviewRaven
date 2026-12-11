@@ -5,7 +5,7 @@ return [
         'input_per_1k' => env('REVIEWRAVEN_COST_INPUT', 0.002),
         'output_per_1k' => env('REVIEWRAVEN_COST_OUTPUT', 0.008),
     ],
-    'auto_review' => env('REVIEWRAVEN_AUTO_REVIEW', true),
+    'auto_review' => filter_var(env('REVIEWRAVEN_AUTO_REVIEW', true), FILTER_VALIDATE_BOOLEAN),
     'max_tool_reads' => 10,
     'max_diff_lines' => 2000,
     'ai_deadline_seconds' => 540,

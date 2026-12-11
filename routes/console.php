@@ -1,5 +1,6 @@
 <?php
 
+use App\Jobs\PollPrCommandsJob;
 use App\Jobs\PollRepositoryJob;
 use App\Models\Repository;
 use Illuminate\Foundation\Inspiring;
@@ -24,3 +25,16 @@ Schedule::call(function () {
             }
         });
 })->everyMinute()->name('poll-repositories')->withoutOverlapping();
+
+Schedule::call(function () {
+    Repository::query()
+        ->where('is_active', true)
+        ->where(function ($q) {
+            $q->whereNull('paused_until')->orWhere('paused_until', '<=', now());
+        })
+        ->chunkById(100, function ($repos) {
+            foreach ($repos as $repo) {
+                PollPrCommandsJob::dispatch($repo->id)->onQueue('polling');
+            }
+        });
+})->everyMinute()->name('poll-pr-commands')->withoutOverlapping();

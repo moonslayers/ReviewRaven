@@ -14,6 +14,7 @@ new #[Title('Agent Settings')] class extends Component {
     public string $ignored_paths = '';
     public string $review_event = 'COMMENT';
     public string $language = 'en';
+    public bool $auto_review = true;
 
     public function mount(): void
     {
@@ -24,6 +25,7 @@ new #[Title('Agent Settings')] class extends Component {
         $this->ignored_paths = is_array($s->ignored_paths) ? implode("\n", $s->ignored_paths) : '';
         $this->review_event = $s->review_event ?? 'COMMENT';
         $this->language = $s->language ?? 'en';
+        $this->auto_review = (bool) ($s->auto_review ?? true);
     }
 
     public function save(): void
@@ -35,6 +37,7 @@ new #[Title('Agent Settings')] class extends Component {
             'ignored_paths' => 'nullable|string',
             'review_event' => 'required|in:COMMENT,REQUEST_CHANGES',
             'language' => 'required|string|max:10',
+            'auto_review' => 'boolean',
         ]);
 
         $paths = array_values(array_filter(array_map('trim', explode("\n", $validated['ignored_paths'] ?? ''))));
@@ -48,6 +51,7 @@ new #[Title('Agent Settings')] class extends Component {
                 'ignored_paths' => $paths,
                 'review_event' => $validated['review_event'],
                 'language' => $validated['language'],
+                'auto_review' => (bool) $validated['auto_review'],
             ]
         );
 
@@ -79,6 +83,7 @@ new #[Title('Agent Settings')] class extends Component {
                     </flux:select>
                     <flux:input wire:model="max_inline_comments" type="number" min="0" max="100" :label="__('Max inline comments')" />
                     <flux:input wire:model="language" :label="__('Language')" placeholder="en" />
+            <flux:switch wire:model="auto_review" :label="__('Auto-review on update')" />
                 </div>
             </x-ui.section>
         </flux:card>

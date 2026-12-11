@@ -148,6 +148,7 @@ PROMPT;
             'ignored_paths' => [],
             'review_event' => 'COMMENT',
             'language' => 'en',
+            'auto_review' => true,
         ];
     }
 

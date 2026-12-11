@@ -2,6 +2,7 @@
 
 namespace App\Jobs;
 
+use App\Models\AgentSetting;
 use App\Models\PullRequest;
 use App\Models\Repository;
 use Carbon\Carbon;
@@ -141,7 +142,10 @@ class PollRepositoryJob implements ShouldBeUnique, ShouldQueue
                 // Deduplication lives in ReviewPullRequestJob (ShouldBeUnique +
                 // atomic claim), so dispatching here can never double-run it.
                 if (! $isDraft && $headSha && $pullRequest && $pullRequest->last_reviewed_sha !== $headSha && class_exists(ReviewPullRequestJob::class)) {
-                    ReviewPullRequestJob::dispatch($pullRequest->id)->onQueue('reviews');
+                    $settings = $connection?->user ? AgentSetting::where('user_id', $connection->user->id)->first() : null;
+                    if ($repository->shouldAutoReviewOnUpdate($settings)) {
+                        ReviewPullRequestJob::dispatch($pullRequest->id)->onQueue('reviews');
+                    }
                 }
             }
         } catch (\Throwable $e) {

@@ -30,11 +30,11 @@ class ReviewPullRequestJob implements ShouldBeUnique, ShouldQueue
 
     public int $uniqueFor = 600;
 
-    public function __construct(public int $pullRequestId) {}
+    public function __construct(public int $pullRequestId, public bool $force = false) {}
 
     public function uniqueId(): string
     {
-        return (string) $this->pullRequestId;
+        return $this->pullRequestId.':'.($this->force ? 'force' : 'normal');
     }
 
     public function handle(AiReviewService $ai, ReviewPublisher $publisher): void
@@ -43,7 +43,14 @@ class ReviewPullRequestJob implements ShouldBeUnique, ShouldQueue
         $repository = $pullRequest->repository;
         $connection = $repository->githubConnection;
 
-        if ($pullRequest->last_reviewed_sha === $pullRequest->head_sha && $pullRequest->review_status === 'reviewed') {
+        if (! $repository || ! $repository->is_active) {
+            return;
+        }
+        if ($repository->paused_until && $repository->paused_until->isFuture()) {
+            return;
+        }
+
+        if (! $this->force && $pullRequest->last_reviewed_sha === $pullRequest->head_sha && $pullRequest->review_status === 'reviewed') {
             return;
         }
 

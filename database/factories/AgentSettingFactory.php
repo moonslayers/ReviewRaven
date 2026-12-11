@@ -21,6 +21,7 @@ class AgentSettingFactory extends Factory
             'max_inline_comments' => 10,
             'review_event' => 'COMMENT',
             'language' => 'en',
+            'auto_review' => true,
         ];
     }
 }

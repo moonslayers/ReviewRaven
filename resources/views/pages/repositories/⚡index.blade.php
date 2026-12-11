@@ -1,6 +1,7 @@
 <?php
 
 use App\Jobs\PollRepositoryJob;
+use App\Models\AgentSetting;
 use App\Models\AiProvider;
 use App\Models\GithubConnection;
 use App\Models\Repository;
@@ -105,6 +106,29 @@ new #[Title('Repositories')] class extends Component
         $repository->update(['ai_provider_id' => $providerId]);
 
         Flux::toast(variant: 'success', text: __('AI provider updated.'));
+    }
+
+    public function toggleAutoReview(int $id): void
+    {
+        $repository = $this->findRepository($id);
+        $global = $this->globalAutoReview();
+
+        $current = $repository->shouldAutoReviewOnUpdate(
+            new AgentSetting(['auto_review' => $global])
+        );
+
+        $next = ! $current;
+
+        // Reset to inherited when the new value matches the global default.
+        $repository->update(['auto_review_on_update' => $next === $global ? null : $next]);
+
+        Flux::toast(variant: 'success', text: __('Auto-review updated.'));
+    }
+
+    #[Computed]
+    public function globalAutoReview(): bool
+    {
+        return (bool) (AgentSetting::query()->where('user_id', Auth::id())->value('auto_review') ?? true);
     }
 
     public function syncNow(int $id): void
@@ -432,6 +456,20 @@ new #[Title('Repositories')] class extends Component
                                         </flux:menu.radio.group>
                                     </flux:menu>
                                 </flux:dropdown>
+
+                                <div class="flex items-center gap-2">
+                                    <flux:switch
+                                        wire:click="toggleAutoReview({{ $repository->id }})"
+                                        :checked="$repository->shouldAutoReviewOnUpdate(new \App\Models\AgentSetting(['auto_review' => $this->globalAutoReview()]))"
+                                        aria-label="{{ __('Auto-review on update') }}"
+                                        class="data-loading:opacity-50 data-loading:pointer-events-none"
+                                    />
+                                    @if ($repository->auto_review_on_update === null)
+                                        <flux:badge size="sm" color="zinc">{{ __('Inherited') }}</flux:badge>
+                                    @else
+                                        <flux:badge size="sm" color="blue">{{ __('Override') }}</flux:badge>
+                                    @endif
+                                </div>
 
                                 <flux:dropdown>
                                     <flux:button size="sm" variant="ghost" icon="cpu-chip" icon:trailing="chevron-down">

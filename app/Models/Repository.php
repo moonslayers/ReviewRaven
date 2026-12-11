@@ -66,8 +66,14 @@ class Repository extends Model
      */
     public function shouldAutoReviewOnUpdate(?AgentSetting $settings = null): bool
     {
-        return $this->auto_review_on_update
-            ?? $settings?->auto_review
-            ?? (bool) config('reviewraven.auto_review', true);
+        if ($this->auto_review_on_update !== null) {
+            return $this->auto_review_on_update;
+        }
+
+        if ($settings !== null) {
+            return $settings->auto_review;
+        }
+
+        return (bool) config('reviewraven.auto_review', true);
     }
 }
