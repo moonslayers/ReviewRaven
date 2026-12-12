@@ -23,6 +23,20 @@ new #[Title('Review History')] class extends Component
      */
     public ?int $awaitingRunSince = null;
 
+    public ?int $selectedRunId = null;
+
+    public function openDetail(int $runId): void
+    {
+        $run = ReviewRun::query()
+            ->whereHas('pullRequest.repository.githubConnection', fn ($q) => $q->where('user_id', auth()->id()))
+            ->findOrFail($runId);
+
+        $this->authorize('update', $run->pullRequest->repository->githubConnection);
+
+        $this->selectedRunId = $runId;
+        Flux::modal('run-detail')->show();
+    }
+
     public function updatedStatusFilter(): void
     {
         $this->resetPage();
@@ -228,7 +242,14 @@ new #[Title('Review History')] class extends Component
                             </div>
                         </flux:table.cell>
 
-                        <flux:table.cell>
+                        <flux:table.cell class="flex items-center gap-1">
+                            <flux:button
+                                size="sm"
+                                variant="subtle"
+                                icon="eye"
+                                wire:click="openDetail({{ $run->id }})"
+                                :aria-label="__('View details')"
+                            />
                             <flux:button
                                 size="sm"
                                 variant="subtle"
@@ -268,4 +289,90 @@ new #[Title('Review History')] class extends Component
             </flux:table.rows>
         </flux:table>
     </div>
+
+    @php
+        $selectedRun = $this->selectedRunId
+            ? ReviewRun::query()->with(['pullRequest.repository', 'aiProvider'])->find($this->selectedRunId)
+            : null;
+    @endphp
+
+    <flux:modal name="run-detail" class="md:w-2xl">
+        @if ($selectedRun)
+            <div class="space-y-4">
+                <div>
+                    <flux:heading size="lg">{{ __('Review run details') }}</flux:heading>
+                </div>
+
+                <div class="flex flex-wrap items-center gap-2">
+                    <x-ui.status-badge :status="$selectedRun->status" />
+                </div>
+
+                <div class="grid gap-3 sm:grid-cols-2">
+                    <div>
+                        <flux:text size="sm" variant="subtle">{{ __('Repository') }}</flux:text>
+                        <div class="font-medium">
+                            {{ $selectedRun->pullRequest?->repository?->full_name ?? '—' }}
+                            #{{ $selectedRun->pullRequest?->number ?? '—' }}
+                        </div>
+                        @if ($selectedRun->pullRequest?->repository)
+                            <a href="https://github.com/{{ $selectedRun->pullRequest->repository->full_name }}/pull/{{ $selectedRun->pullRequest->number }}" target="_blank" rel="noopener" class="text-sm text-blue-600">{{ __('Open on GitHub') }}</a>
+                        @endif
+                    </div>
+                    <div>
+                        <flux:text size="sm" variant="subtle">{{ __('Provider / model') }}</flux:text>
+                        <div class="font-medium">{{ $selectedRun->aiProvider?->name ?? '—' }}</div>
+                        <div class="font-mono text-xs">{{ $selectedRun->model }}</div>
+                    </div>
+                    <div>
+                        <flux:text size="sm" variant="subtle">{{ __('Head SHA') }}</flux:text>
+                        <div class="font-mono text-xs">{{ $selectedRun->head_sha ?? '—' }}</div>
+                    </div>
+                    <div>
+                        <flux:text size="sm" variant="subtle">{{ __('GitHub review') }}</flux:text>
+                        @if ($selectedRun->github_review_id && $selectedRun->pullRequest?->repository)
+                            <a href="https://github.com/{{ $selectedRun->pullRequest->repository->full_name }}/pull/{{ $selectedRun->pullRequest->number }}#pullrequestreview-{{ $selectedRun->github_review_id }}" target="_blank" rel="noopener" class="text-sm text-blue-600">{{ $selectedRun->github_review_id }}</a>
+                        @else
+                            <div>—</div>
+                        @endif
+                    </div>
+                    <div>
+                        <flux:text size="sm" variant="subtle">{{ __('Started') }}</flux:text>
+                        <div><x-format.time-ago :value="$selectedRun->started_at" /></div>
+                    </div>
+                    <div>
+                        <flux:text size="sm" variant="subtle">{{ __('Finished') }}</flux:text>
+                        <div><x-format.time-ago :value="$selectedRun->finished_at" /></div>
+                        @if ($selectedRun->started_at)
+                            <div><x-format.duration :from="$selectedRun->started_at" :to="$selectedRun->finished_at" /></div>
+                        @endif
+                    </div>
+                    <div>
+                        <flux:text size="sm" variant="subtle">{{ __('Tokens / cost') }}</flux:text>
+                        <div><x-format.tokens :input="$selectedRun->tokens_in" :output="$selectedRun->tokens_out" /></div>
+                        <div><x-format.cost :value="$selectedRun->cost_estimate" /></div>
+                    </div>
+                </div>
+
+                @if ($selectedRun->summary)
+                    <div>
+                        <flux:text size="sm" variant="subtle">{{ __('Summary') }}</flux:text>
+                        <div class="whitespace-pre-wrap text-sm">{{ $selectedRun->summary }}</div>
+                    </div>
+                @endif
+
+                @if ($selectedRun->error)
+                    <div>
+                        <flux:text size="sm" variant="subtle">{{ __('Error') }}</flux:text>
+                        <div class="max-h-64 overflow-auto whitespace-pre-wrap rounded bg-red-50 p-3 text-xs text-red-700 dark:bg-red-950 dark:text-red-300">{{ $selectedRun->error }}</div>
+                    </div>
+                @endif
+
+                <div class="flex justify-end">
+                    <flux:modal.close>
+                        <flux:button variant="filled">{{ __('Close') }}</flux:button>
+                    </flux:modal.close>
+                </div>
+            </div>
+        @endif
+    </flux:modal>
 </section>
