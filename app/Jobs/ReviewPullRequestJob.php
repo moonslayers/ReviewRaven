@@ -41,9 +41,14 @@ class ReviewPullRequestJob implements ShouldBeUnique, ShouldBeUniqueUntilProcess
         $this->uniqueFor = (int) config('reviewraven.job_unique_for', 600);
     }
 
+    /**
+     * A forced run (/update) must not be swallowed by a recent automatic
+     * dispatch for the same PR, so the flag is part of the unique key. Real
+     * concurrency is still serialized by the cache lock and claimRun().
+     */
     public function uniqueId(): string
     {
-        return (string) $this->pullRequestId;
+        return $this->force ? $this->pullRequestId.':force' : (string) $this->pullRequestId;
     }
 
     public function handle(AiReviewService $ai, ReviewPublisher $publisher): void

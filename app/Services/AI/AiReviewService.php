@@ -112,8 +112,16 @@ class AiReviewService
         try {
             return $this->reviewWithContext($pullRequest, $settings, $provider, $github, $context, $deadline);
         } catch (\Throwable $e) {
-            if (! $this->isContextOverflow($e)) {
+            $invalidJson = str_contains($e->getMessage(), 'Invalid LLM JSON response');
+            if (! $this->isContextOverflow($e) && ! $invalidJson) {
                 throw $e;
+            }
+
+            if ($invalidJson) {
+                Log::warning('Invalid LLM JSON response; falling back to chunked review', [
+                    'pull_request_id' => $pullRequest->id,
+                    'provider_id' => $provider->id,
+                ]);
             }
 
             Log::warning('Context overflow after compaction; falling back to chunked review', [
@@ -619,6 +627,12 @@ class AiReviewService
     {
         $data = $this->decodeJson($text);
         if (! is_array($data)) {
+            Log::warning('Invalid LLM JSON response', [
+                'finish_reason' => $response['choices'][0]['finish_reason'] ?? $response['stop_reason'] ?? null,
+                'content_length' => mb_strlen($text),
+                'content_start' => mb_substr($text, 0, 200),
+            ]);
+
             throw new \RuntimeException('Invalid LLM JSON response');
         }
 

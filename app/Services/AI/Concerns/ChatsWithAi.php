@@ -109,6 +109,8 @@ trait ChatsWithAi
         $payload = [
             'model' => $provider->model,
             'messages' => $messages,
+            'max_tokens' => (int) config('reviewraven.ai_max_tokens', 4096),
+            'response_format' => ['type' => 'json_object'],
         ];
         if ($openaiTools !== []) {
             $payload['tools'] = $openaiTools;
