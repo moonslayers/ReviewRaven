@@ -39,3 +39,10 @@ Visible conditional poll + island + primitives.
 - Dynamic poll interval remounts the component and drops state.
 - Inverted `hasLive` logic: poll runs when idle, or stops when live.
 - `:key` is a Livewire prop; DOM diffing needs `wire:key`.
+
+## Run detail modal (review-history)
+- Trigger `Ver detalle` / row click sets `selectedId` and opens `flux:modal name="run-detail"`.
+- Query run with `whereHas('connection', fn => where('user_id', auth()->id()))`; `$this->authorize('update', $run)` (same as rerun).
+- Modal stays outside the polling island; `wire:key="run-{{ $run->id }}"` stable.
+- Poll stays conditional `hasActiveRuns` at 10s, visible, fixed literal; filters outside.
+- Content: status-badge; repo+PR+link; provider+model; head_sha; started/finished+duration; tokens/cost via x-format; github_review_id; full error in `whitespace-pre-wrap break-words` scrollable block + summary if present.

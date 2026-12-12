@@ -57,3 +57,7 @@ The result carries `meta`: `chunked`, `chunks`, `completed_chunks`, `partial`, `
 - Do not fall back to another provider on overflow; the job aborts with `CONTEXT_OVERFLOW_EXHAUSTED`.
 - A partial review is a success: publish what was reviewed instead of failing the run.
 - Change chunking only with its anchor tests; `splitDiff` must never emit an unbounded prompt.
+
+## JSON robustness
+
+OpenAI branch: use `response_format = json_object` plus `max_tokens`. On parse failure, log `finish_reason` and the length/start of the raw response, then fall back to `reviewChunked`. `ReviewPullRequestJob` defaults to `tries = 2`.
