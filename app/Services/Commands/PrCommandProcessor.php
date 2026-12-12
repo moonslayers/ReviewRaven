@@ -8,6 +8,7 @@ use App\Models\PullRequest;
 use App\Models\Repository;
 use App\Services\AI\ReviewRavenPrompt;
 use App\Services\GitHub\GitHubCommentService;
+use App\Services\GitHub\PullRequestSyncService;
 use Illuminate\Support\Facades\Cache;
 
 class PrCommandProcessor
@@ -48,6 +49,14 @@ class PrCommandProcessor
             : new GitHubCommentService($token);
 
         foreach ($pullRequests as $pr) {
+            // Recover a row that vanished between the query and this run; the
+            // update handler needs a persisted PR id to dispatch a review.
+            $persisted = app(PullRequestSyncService::class)->ensure($pr);
+            if (! $persisted instanceof PullRequest) {
+                continue;
+            }
+            $pr = $persisted;
+
             $sinceId = (int) ($this->state->lastCommentId($pr->id) ?? 0);
             try {
                 $comments = $commentService->listIssueComments($owner, $repo, $pr->number, sinceId: $sinceId);
@@ -121,7 +130,12 @@ class PrCommandProcessor
                 if ($parsed['command'] === 'help') {
                     $this->help->handle($commentService, $owner, $repo, $pr->number);
                 } elseif ($parsed['command'] === 'update') {
-                    $this->update->handle($pr);
+                    // The row may have been removed while listing comments.
+                    $resolved = app(PullRequestSyncService::class)->ensure($pr);
+                    if ($resolved instanceof PullRequest) {
+                        $pr = $resolved;
+                        $this->update->handle($pr);
+                    }
                 } elseif ($parsed['command'] === 'ask') {
                     try {
                         $this->ask->handle($pr, trim((string) $parsed['args']), $comment, $owner, $repo, $author, (string) $token, $commentService, $repository);
