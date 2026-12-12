@@ -12,7 +12,6 @@ use Illuminate\Contracts\Queue\ShouldBeUnique;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\Http;
 
 class PollRepositoryJob implements ShouldBeUnique, ShouldQueue
 {
@@ -53,20 +52,22 @@ class PollRepositoryJob implements ShouldBeUnique, ShouldQueue
             $token = $connection?->token;
             [$owner, $repo] = explode('/', $repository->full_name, 2);
 
-            $request = Http::withHeaders([
-                'Accept' => 'application/vnd.github+json',
-                'Authorization' => 'Bearer '.$token,
-                'X-GitHub-Api-Version' => (new GitHubClient)->apiVersion(),
-            ])->timeout((int) config('reviewraven.http_timeout', 20))->retry((int) config('reviewraven.http_retries', 2), (int) config('reviewraven.http_retry_delay_ms', 200), throw: false);
+            $client = new GitHubClient($token);
+            $pullsUrl = $client->url("/repos/{$owner}/{$repo}/pulls");
+            $pullsQuery = [
+                'state' => PullRequestState::Open,
+                'sort' => 'updated',
+                'direction' => 'desc',
+                'per_page' => 100,
+            ];
+
+            $request = $client->request();
 
             if ($repository->pulls_etag) {
                 $request = $request->withHeaders(['If-None-Match' => $repository->pulls_etag]);
             }
 
-            $response = $request->get((new GitHubClient)->baseUrl()."/repos/{$owner}/{$repo}/pulls", [
-                'state' => PullRequestState::Open,
-                'sort' => 'updated',
-            ]);
+            $response = $request->get($pullsUrl, $pullsQuery);
 
             if ($response->status() === 304) {
                 $repository->update(['last_polled_at' => now(), 'last_error' => null]);
@@ -114,8 +115,33 @@ class PollRepositoryJob implements ShouldBeUnique, ShouldQueue
                 'last_error' => null,
             ]);
 
+            $pulls = is_array($response->json()) ? $response->json() : [];
+            $maxPages = max(1, (int) config('reviewraven.poll_max_pages', 3));
+            $page = 1;
+            $lastPageCount = count($pulls);
+
+            // ETags are per page, so only the first page is conditional. Sort by
+            // updated desc means any change bubbles to page 1, keeping the 304
+            // check valid while the bounded pages cover older open PRs.
+            while ($page < $maxPages && $lastPageCount === 100) {
+                $page++;
+                $pageResponse = $client->request()->get($pullsUrl, $pullsQuery + ['page' => $page]);
+
+                if (! $pageResponse->successful()) {
+                    break;
+                }
+
+                $batch = $pageResponse->json();
+                if (! is_array($batch) || $batch === []) {
+                    break;
+                }
+
+                array_push($pulls, ...$batch);
+                $lastPageCount = count($batch);
+            }
+
             $rows = [];
-            foreach ($response->json() as $pr) {
+            foreach ($pulls as $pr) {
                 $rows[] = [
                     'repository_id' => $repository->id,
                     'number' => $pr['number'],
@@ -138,7 +164,7 @@ class PollRepositoryJob implements ShouldBeUnique, ShouldQueue
 
             $settings = $connection?->user ? AgentSetting::where('user_id', $connection->user->id)->first() : null;
 
-            foreach ($response->json() as $pr) {
+            foreach ($pulls as $pr) {
                 $number = $pr['number'];
                 $headSha = $pr['head']['sha'] ?? null;
                 $isDraft = (bool) ($pr['draft'] ?? false);

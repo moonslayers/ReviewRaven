@@ -28,8 +28,9 @@ return [
     'truncation_max_body_chars' => (int) env('REVIEWRAVEN_TRUNCATION_MAX_BODY_CHARS', 60000),
     'poll_interval_minutes_default' => (int) env('REVIEWRAVEN_POLL_INTERVAL_MINUTES', 1),
     'job_timeout' => (int) env('REVIEWRAVEN_JOB_TIMEOUT', 600),
-    'job_tries' => (int) env('REVIEWRAVEN_JOB_TRIES', 1),
+    'job_tries' => (int) env('REVIEWRAVEN_JOB_TRIES', 2),
     'job_unique_for' => (int) env('REVIEWRAVEN_JOB_UNIQUE_FOR', 600),
     'poll_job_timeout' => (int) env('REVIEWRAVEN_POLL_JOB_TIMEOUT', 60),
     'poll_job_tries' => (int) env('REVIEWRAVEN_POLL_JOB_TRIES', 3),
+    'poll_max_pages' => (int) env('REVIEWRAVEN_POLL_MAX_PAGES', 3),
 ];

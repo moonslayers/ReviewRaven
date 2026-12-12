@@ -5,6 +5,7 @@ namespace App\Models;
 use Database\Factories\RepositoryFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -37,10 +38,24 @@ class Repository extends Model
     {
         return [
             'is_active' => 'boolean',
-            'auto_review_on_update' => 'boolean',
             'last_polled_at' => 'datetime',
             'paused_until' => 'datetime',
         ];
+    }
+
+    /**
+     * Tri-state override: null inherits from the user's AgentSetting, while
+     * true/false force the value. A plain boolean cast would collapse null to
+     * false and silently break inheritance, so null is preserved explicitly.
+     *
+     * @return Attribute<?bool, ?bool>
+     */
+    protected function autoReviewOnUpdate(): Attribute
+    {
+        return Attribute::make(
+            get: static fn (mixed $value): ?bool => $value === null ? null : (bool) $value,
+            set: static fn (mixed $value): ?bool => $value === null ? null : (bool) $value,
+        );
     }
 
     /** @return BelongsTo<GithubConnection, $this> */
@@ -79,12 +94,14 @@ class Repository extends Model
      */
     public function shouldAutoReviewOnUpdate(?AgentSetting $settings = null): bool
     {
-        if ($this->auto_review_on_update !== null) {
-            return $this->auto_review_on_update;
+        $override = $this->auto_review_on_update;
+
+        if ($override !== null) {
+            return $override;
         }
 
         if ($settings !== null) {
-            return $settings->auto_review;
+            return (bool) $settings->auto_review;
         }
 
         return (bool) config('reviewraven.auto_review', true);
